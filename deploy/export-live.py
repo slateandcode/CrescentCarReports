@@ -18,6 +18,8 @@ import time
 import urllib.error
 import urllib.request
 
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')  # Windows consoles default to cp1252
+
 if len(sys.argv) < 2:
     sys.exit(__doc__)
 out = sys.argv[1]

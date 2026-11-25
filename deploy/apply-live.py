@@ -19,6 +19,8 @@ import sys
 import urllib.error
 import urllib.request
 
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')  # Windows consoles default to cp1252
+
 LIVE = 'jwslaqufrdoodsxasxnr'
 ORDER = ['050_b2b_cash_and_cars', '042_roles_trainee', '043_pending_payment_fpw', '044_costs_alaan_extras_bill_key', '045_ceo_tasks',
          '046_month_close', '047_cash_direct_receipts', '048_payroll_lock_snapshot', '051_fuel_prices', '052_no_trainee_dispatch']
