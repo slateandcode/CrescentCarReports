@@ -1,6 +1,6 @@
-# Go-live — business console + backend (2026-11-25, 11 PM Dubai)
+# Go-live — business console + backend (2026-11-25, 10 PM Dubai)
 
-Fahad's go: "you will do it by 11 pm today … you can do it without me" (2026-11-25). Live app: **crescent-car-dashboard** (Netlify site `0cbb9bbb-b252-4174-8b57-1e401d999640`), auto-builds from `master` on GitHub (`slateandcode/CrescentCarReports`). Live database: Supabase `jwslaqufrdoodsxasxnr`. Before this: live code = `04079c2`, live schema = migrations up to 041.
+Fahad's go: "you will do it by 11 pm today … you can do it without me" (2026-11-25), moved to 10 PM the same day. Live app: **crescent-car-dashboard** (Netlify site `0cbb9bbb-b252-4174-8b57-1e401d999640`), auto-builds from `master` on GitHub (`slateandcode/CrescentCarReports`). Live database: Supabase `jwslaqufrdoodsxasxnr`. Before this: live code = `04079c2`, live schema = migrations up to 041.
 
 ## What goes live
 - The v591 business console: Home tasks, Bookings (v591 replica, payment links, First Paid Wins), Cash (direct receipts), Operating costs + fuel (pump price × km/L), Payroll (paid payslips locked), P&L, Marketing, B2B (Alpha, Cash & Cars), month close.
