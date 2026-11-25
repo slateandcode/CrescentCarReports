@@ -67,7 +67,7 @@ export function TeamSchedule({
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-2 xl:justify-end">
           <div className="flex min-w-0 max-w-full items-center gap-[5px]">
-            <Link href={href(addDays(date, -1))} aria-label="Previous day" className="grid h-9 w-[30px] shrink-0 place-items-center rounded-[9px] border border-border bg-card text-text-primary hover:bg-subtle">
+            <Link href={href(addDays(date, -1))} aria-label="Previous day" className="grid h-9 w-9 shrink-0 place-items-center md:w-[30px] rounded-[9px] border border-border bg-card text-text-primary hover:bg-subtle">
               <ChevronLeft size={16} />
             </Link>
             <div className="flex min-w-0 gap-[5px] overflow-x-auto p-0.5 scrollbar-hide">
@@ -94,7 +94,7 @@ export function TeamSchedule({
                 )
               })}
             </div>
-            <Link href={href(addDays(date, 1))} aria-label="Next day" className="grid h-9 w-[30px] shrink-0 place-items-center rounded-[9px] border border-border bg-card text-text-primary hover:bg-subtle">
+            <Link href={href(addDays(date, 1))} aria-label="Next day" className="grid h-9 w-9 shrink-0 place-items-center md:w-[30px] rounded-[9px] border border-border bg-card text-text-primary hover:bg-subtle">
               <ChevronRight size={16} />
             </Link>
           </div>
@@ -116,7 +116,7 @@ export function TeamSchedule({
                 aria-selected={on}
                 scroll={false}
                 className={cn(
-                  'inline-flex shrink-0 items-center whitespace-nowrap rounded-[7px] px-3 py-2 text-[12px] font-semibold leading-none transition-colors',
+                  'inline-flex min-h-9 shrink-0 items-center whitespace-nowrap rounded-[7px] px-3 py-2 text-[12px] md:min-h-0 font-semibold leading-none transition-colors',
                   on ? 'bg-card text-[var(--bk-tab-active)] shadow-[0_1px_3px_rgba(0,0,0,0.08)]' : 'text-text-secondary hover:text-text-primary',
                 )}
               >

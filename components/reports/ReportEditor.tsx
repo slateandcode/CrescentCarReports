@@ -852,7 +852,8 @@ export function ReportEditor({
                 aria-label={`Show ${brand.name} branding on the report`}
                 onClick={() => patch({ hide_branding: !form.hide_branding })}
                 className={cn(
-                  'relative h-6 w-11 shrink-0 rounded-full transition-colors',
+                  // The visible switch is 24px tall; the ::after pad makes the tap area ~44px.
+                  "relative h-6 w-11 shrink-0 rounded-full transition-colors after:absolute after:-inset-x-1 after:-inset-y-2.5 after:content-['']",
                   form.hide_branding ? 'bg-border' : 'bg-accent',
                 )}
               >

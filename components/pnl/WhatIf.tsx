@@ -139,7 +139,7 @@ export function WhatIf({
                   step={f.step}
                   value={value}
                   onChange={(e) => set(f.key, e.target.value)}
-                  className="h-1.5 w-full cursor-pointer accent-chart-1"
+                  className="h-6 w-full cursor-pointer accent-chart-1"
                 />
               </div>
             )

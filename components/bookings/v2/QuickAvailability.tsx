@@ -284,7 +284,7 @@ export function QuickAvailability({ today, lead: initialLead = null }: { today: 
 
           <div className="min-w-0">
             <span className={LABEL}>Customer timing</span>
-            <div className="mt-[7px] flex gap-[5px] overflow-x-auto scrollbar-hide">
+            <div className="mt-[7px] flex flex-wrap gap-[5px]">
               {TIMINGS.map((t) => (
                 <button key={t.value} type="button" aria-pressed={timing === t.value} onClick={() => setTiming(t.value)} className={cn(seg(timing === t.value, 'gold'), 'shrink-0')}>
                   {t.label}

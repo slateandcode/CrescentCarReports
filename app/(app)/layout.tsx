@@ -1,3 +1,4 @@
+import { Suspense } from 'react'
 import { requireUser } from '@/lib/auth'
 import { IS_STAGING } from '@/lib/env'
 import { resolveViewer } from '@/lib/training'
@@ -7,6 +8,7 @@ import { MobileBottomNav } from '@/components/layout/MobileBottomNav'
 import { NavCountsProvider } from '@/components/shell/NavCounts'
 import { ConnectionBanner } from '@/components/shell/ConnectionBanner'
 import { KeyboardShortcuts } from '@/components/shell/KeyboardShortcuts'
+import { NavigationProgress } from '@/components/shell/NavigationProgress'
 
 /**
  * Safe areas once the app runs full-screen (Add to Home Screen: viewport-fit=cover
@@ -66,6 +68,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </div>
         <MobileBottomNav access={access} bookings={!trainee} />
         <ConnectionBanner />
+        <Suspense fallback={null}>
+          <NavigationProgress />
+        </Suspense>
         {admin && <KeyboardShortcuts />}
       </div>
     </NavCountsProvider>

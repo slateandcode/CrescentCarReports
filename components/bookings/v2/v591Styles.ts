@@ -2,7 +2,7 @@
 
 /** v591's small green "View … logic" / "Payment rules" buttons. */
 export const LOGIC_BTN =
-  'inline-flex min-h-[30px] items-center whitespace-nowrap rounded-lg border border-[var(--bk-logic-border)] bg-[var(--bk-logic-bg)] px-2.5 text-[11px] font-extrabold text-[var(--bk-logic-text)] hover:no-underline hover:brightness-95'
+  'inline-flex min-h-9 md:min-h-[30px] items-center whitespace-nowrap rounded-lg border border-[var(--bk-logic-border)] bg-[var(--bk-logic-bg)] px-2.5 text-[11px] font-extrabold text-[var(--bk-logic-text)] hover:no-underline hover:brightness-95'
 
 /** v591's white bordered page buttons ("Preview customer checkout", "Manual booking", "Home locations"). */
 export const GHOST_BTN =

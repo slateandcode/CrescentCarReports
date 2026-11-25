@@ -58,8 +58,8 @@ export function ReportTopBar({
   // once scrolled, hiding the save state — "Save failed" included.
   return (
     <div className="no-print sticky top-[65px] z-20 -mx-4 border-b border-border bg-background/95 px-4 py-2.5 backdrop-blur sm:-mx-6 sm:px-6">
-      <div className="flex items-center gap-2">
-        <span className="font-mono text-sm font-semibold text-accent">{reference}</span>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="shrink-0 whitespace-nowrap font-mono text-sm font-semibold text-accent">{reference}</span>
         <span className="rounded-tag border border-border bg-surface px-1.5 py-0.5 text-xs font-semibold text-text-secondary">
           {getPackage(pkg).name}
         </span>

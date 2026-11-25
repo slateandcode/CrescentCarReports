@@ -48,7 +48,7 @@ export function JobContextCard({ job }: { job: JobContext }) {
           <dd className="flex items-start gap-2 text-sm text-text-primary">
             <MapPin size={14} className="mt-0.5 shrink-0 text-text-muted" />
             <span className="min-w-0 flex-1">{job.location}</span>
-            <a href={job.mapsUrl} target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center gap-1 text-[12.5px] font-semibold text-accent hover:underline">
+            <a href={job.mapsUrl} target="_blank" rel="noreferrer" className="-my-2 -mr-2 inline-flex min-h-9 shrink-0 items-center gap-1 px-2 text-[12.5px] font-semibold text-accent hover:underline">
               <Navigation size={12} /> Map
             </a>
           </dd>
