@@ -7,6 +7,7 @@ import { brandConfig } from '@/lib/report-brand'
 import { computeCounts, overallScore, recommendationFromScore, normalizeRecommendation, vehicleTitle } from '@/lib/report-utils'
 import { validateForCompletion } from '@/lib/report-validation'
 import { saveReport, completeReport, reopenReport, type ReportPatch } from '@/app/(app)/reports/actions'
+import { deletePhoto, pathFromStorageUrl } from '@/lib/photo-client'
 import { PAINT_SECTION_ID } from '@/lib/issues'
 import type {
   InspectionReport,
@@ -17,7 +18,11 @@ import type {
 } from '@/lib/report-types'
 import { cn } from '@/lib/utils'
 import { REGIONAL_SPECS, TRANSMISSIONS, FUEL_TYPES, EMIRATES, VEHICLE_PLACEHOLDERS } from '@/lib/options'
-import { SLOT_TIMES, SLOTS } from '@/lib/booking-types'
+import { BOOKABLE_TIMES, timeLabel } from '@/lib/booking-types'
+import type { JobContext } from '@/lib/report-job'
+import { JobContextCard, SourcePrompt, TravelCard } from './JobCards'
+import { StrictStatus } from './StatusControl'
+import { itemStatus } from '@/lib/report-utils'
 import { SectionAccordion } from './SectionAccordion'
 import { ChecklistSection } from './ChecklistSection'
 import { FinalRecommendationForm } from './FinalRecommendationForm'
@@ -26,6 +31,7 @@ import { PhotoUploader } from './PhotoUploader'
 import { TextField, SelectField } from '@/components/ui/Field'
 import { ReportTopBar, StickyReportActions, type SaveState } from './ReportEditorBars'
 import { DeleteReportButton } from './DeleteReportButton'
+import { PhotoCleanupContext } from './photo-cleanup'
 
 const AUTOSAVE_MS = 1500
 
@@ -55,6 +61,40 @@ function canonicalize(value: unknown): unknown {
 }
 function formsEqual(a: unknown, b: unknown): boolean {
   return JSON.stringify(canonicalize(a)) === JSON.stringify(canonicalize(b))
+}
+
+/** Every storage path a form references: gallery, checklist items and the main photo. */
+function referencedPhotoPaths(f: Form): Set<string> {
+  const out = new Set<string>()
+  for (const p of f.photos ?? []) if (p?.path) out.add(p.path)
+  for (const section of Object.values(f.checklist ?? {})) {
+    for (const item of Object.values(section ?? {})) {
+      for (const p of item?.photos ?? []) if (p?.path) out.add(p.path)
+    }
+  }
+  const main = f.main_vehicle_image_url ? pathFromStorageUrl(f.main_vehicle_image_url) : null
+  if (main) out.add(main)
+  return out
+}
+
+/**
+ * Delete retired photo files (photo-cleanup.ts) that NONE of `keep` references —
+ * called after a successful save with the snapshot that save persisted and the
+ * live form. A file the editor still shows, or that the saved report still
+ * points at, is never touched. A failed delete goes back in the queue for the
+ * next successful save; one that never succeeds is just an orphaned file.
+ */
+function purgeRetiredPhotos(queue: Map<string, PhotoRef>, ...keep: Form[]) {
+  if (!queue.size) return
+  const referenced = new Set<string>()
+  for (const f of keep) for (const p of referencedPhotoPaths(f)) referenced.add(p)
+  for (const [path, photo] of [...queue]) {
+    if (referenced.has(path)) continue
+    queue.delete(path)
+    void deletePhoto(photo).then((ok) => {
+      if (!ok) queue.set(path, photo)
+    })
+  }
 }
 
 /** Local editable slice of the report. */
@@ -94,11 +134,22 @@ export function ReportEditor({
   report,
   inspectorName,
   canDelete = false,
+  job = null,
 }: {
   report: InspectionReport
   inspectorName: string
   canDelete?: boolean
+  /**
+   * The booking behind this report (v456): shown as read-only context, the one
+   * missing customer detail (source) and the Travel card. `job.locked` = the
+   * booking fields can't be retyped by an inspector.
+   */
+  job?: JobContext | null
 }) {
+  const locked = Boolean(job?.locked)
+  const [sourceSaved, setSourceSaved] = useState(!job?.needsSource)
+  const [savedSource, setSavedSource] = useState<string | null>(null)
+  const [travelSaved, setTravelSaved] = useState(Boolean(job?.travel.incoming && job?.travel.outgoing))
   const template = useMemo(() => getTemplate(report.package_type), [report.package_type])
   // Fixed at creation (migration 022) — not part of the form, so it needs no
   // memo dependency on anything the inspector can change.
@@ -212,6 +263,15 @@ export function ReportEditor({
   // Always points at the latest doSave, so doSave's own re-arm timers can retry
   // without the callback referencing itself (which the hooks linter forbids).
   const doSaveRef = useRef<(() => Promise<boolean>) | null>(null)
+  // Photo files the inspector stopped using (removed, replaced, rotated away),
+  // keyed by storage path. Uploaders only RETIRE them (photo-cleanup.ts); they
+  // are deleted after a save succeeds whose saved data no longer references
+  // them — never before, so a failed/conflicted/never-sent save can't leave the
+  // stored report pointing at a deleted file.
+  const retiredPhotos = useRef(new Map<string, PhotoRef>())
+  const retirePhoto = useCallback((photo: PhotoRef) => {
+    if (photo.path) retiredPhotos.current.set(photo.path, photo)
+  }, [])
 
   useEffect(() => {
     formRef.current = form
@@ -259,6 +319,10 @@ export function ReportEditor({
         if (result.ok) {
           // Adopt the new baseline so the next save's precondition matches.
           if (result.updated_at) baselineUpdatedAt.current = result.updated_at
+          // The server now holds `f` — retired photo files it no longer
+          // references (and the live form doesn't either) can finally go. Held
+          // while the recovery prompt is open: Restore may bring them back.
+          if (!recoveryPendingRef.current) purgeRetiredPhotos(retiredPhotos.current, f, formRef.current)
           if (editSeq.current === savingSeq.current) {
             // Nothing changed during the save — it's fully persisted. Drop the
             // local backup; its presence on next load is what signals unsaved work.
@@ -428,7 +492,15 @@ export function ReportEditor({
   // On mount, surface any local-storage draft left by a previous session on this
   // device (a reload/crash/force-close before the work reached the server). Only
   // offer it if it actually differs from what the server returned this load.
+  // ONCE per mount: the Job / Travel cards' saves refresh the page (router.refresh
+  // + revalidatePath), which hands in a new `report` and so a new initialForm. Re-
+  // running then compared THIS session's not-yet-saved edits with the server copy,
+  // raised a false "edits from a previous session" banner and stopped the backup
+  // mirror — and "Restore" would roll back everything typed after the refresh.
+  const recoveryChecked = useRef<string | null>(null)
   useEffect(() => {
+    if (recoveryChecked.current === DRAFT_KEY) return
+    recoveryChecked.current = DRAFT_KEY
     try {
       const raw = localStorage.getItem(DRAFT_KEY)
       if (!raw) return
@@ -547,8 +619,14 @@ export function ReportEditor({
     setCompleteError(null)
     const candidate = { ...report, ...form, status } as InspectionReport
     const local = validateForCompletion(candidate)
-    if (!local.ok) {
-      setCompleteError(local.errors.join(' '))
+    const jobErrors = [
+      job && !sourceSaved && 'Record how the customer found us (top of the report).',
+      // Owed by whoever drove there (the trainee on their training report), and only once 034 exists.
+      job?.travelOwed && !travelSaved && 'Save your travel (where you came from and where you’re going next).',
+      unanswered > 0 && `Answer every check — ${unanswered} still to answer.`,
+    ].filter((e): e is string => Boolean(e))
+    if (!local.ok || jobErrors.length) {
+      setCompleteError([...jobErrors, ...(local.ok ? [] : local.errors)].join(' '))
       return
     }
     setCompleting(true)
@@ -626,8 +704,16 @@ export function ReportEditor({
   }
 
   const validation = validateForCompletion({ ...report, ...form, status } as InspectionReport)
+  // Training-session reports (037): every check must be answered — no default Pass.
+  const training = Boolean(report.training_session_id)
+  const unanswered = training
+    ? template.sections.reduce((n, sec) => n + sec.items.filter((it) => !itemStatus(form.checklist[sec.id]?.[it.id])).length, 0)
+    : 0
 
   return (
+    // Every uploader / adjuster below retires replaced files into this editor's
+    // deferred cleanup queue instead of deleting them on the spot.
+    <PhotoCleanupContext.Provider value={retirePhoto}>
     <div className="pb-36">
       <ReportTopBar
         reference={report.report_reference}
@@ -659,6 +745,21 @@ export function ReportEditor({
       )}
 
       <div className="mt-4 space-y-3">
+        {/* The job behind the report (v456): context, the one missing customer detail, travel. */}
+        {/* A source saved just now shows on the Job card at once; the refresh
+            SourcePrompt triggers then swaps in the server's copy. */}
+        {job && <JobContextCard job={savedSource && !job.source ? { ...job, source: savedSource } : job} />}
+        {job && !sourceSaved && (
+          <SourcePrompt
+            job={job}
+            onSaved={(label) => {
+              setSavedSource(label || null)
+              setSourceSaved(true)
+            }}
+          />
+        )}
+        {job?.travel.ready && <TravelCard job={job} reportId={report.id} disabled={status === 'completed' && locked} onSaved={setTravelSaved} />}
+
         {/* 1. Report Setup */}
         <SectionAccordion
           title="Report Setup"
@@ -688,6 +789,7 @@ export function ReportEditor({
                 type="date"
                 value={form.inspection_date ?? ''}
                 onChange={(e) => setText('inspection_date', e.target.value)}
+                disabled={locked}
               />
               <label className="block">
                 <span className="label-base">Inspection time</span>
@@ -695,18 +797,18 @@ export function ReportEditor({
                   className="input-base"
                   value={form.inspection_time ?? ''}
                   onChange={(e) => setText('inspection_time', e.target.value)}
+                  disabled={locked}
                 >
                   <option value="">Select…</option>
-                  {SLOT_TIMES.map((t) => (
+                  {BOOKABLE_TIMES.map((t) => (
                     <option key={t} value={t}>
-                      {SLOTS[t]}
+                      {timeLabel(t)}
                     </option>
                   ))}
-                  {/* Preserve a legacy / off-slot time saved before slots were enforced. */}
-                  {form.inspection_time &&
-                    !(SLOT_TIMES as readonly string[]).includes(form.inspection_time) && (
-                      <option value={form.inspection_time}>{form.inspection_time}</option>
-                    )}
+                  {/* Preserve a legacy / off-grid time saved before quarter hours were enforced. */}
+                  {form.inspection_time && !(BOOKABLE_TIMES as readonly string[]).includes(form.inspection_time) && (
+                    <option value={form.inspection_time}>{form.inspection_time}</option>
+                  )}
                 </select>
               </label>
             </div>
@@ -766,7 +868,7 @@ export function ReportEditor({
         </SectionAccordion>
 
         {/* 2. Customer Details */}
-        <SectionAccordion title="Customer Details" icon={<User size={18} />}>
+        <SectionAccordion title="Customer Details" subtitle={locked ? 'From the booking' : undefined} icon={<User size={18} />}>
           <div className="space-y-3">
             <TextField
               label="Customer name"
@@ -774,6 +876,7 @@ export function ReportEditor({
               value={form.customer_name ?? ''}
               onChange={(e) => setText('customer_name', e.target.value)}
               placeholder="Full name"
+              readOnly={locked}
             />
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <TextField
@@ -783,6 +886,7 @@ export function ReportEditor({
                 value={form.customer_phone ?? ''}
                 onChange={(e) => setText('customer_phone', e.target.value)}
                 placeholder="+971 50 123 4567"
+                readOnly={locked}
               />
               <TextField
                 label="Customer email"
@@ -805,6 +909,7 @@ export function ReportEditor({
               value={form.vehicle_make ?? ''}
               onChange={(e) => patch({ vehicle_make: e.target.value })}
               placeholder={VEHICLE_PLACEHOLDERS.make}
+              readOnly={locked}
             />
             <TextField
               label="Vehicle model"
@@ -812,6 +917,7 @@ export function ReportEditor({
               value={form.vehicle_model ?? ''}
               onChange={(e) => patch({ vehicle_model: e.target.value })}
               placeholder={VEHICLE_PLACEHOLDERS.model}
+              readOnly={locked}
             />
             <TextField
               label="Vehicle year"
@@ -819,6 +925,7 @@ export function ReportEditor({
               value={form.vehicle_year ?? ''}
               onChange={(e) => setText('vehicle_year', e.target.value)}
               placeholder={VEHICLE_PLACEHOLDERS.year}
+              readOnly={locked}
             />
             <TextField
               label="VIN / chassis number"
@@ -879,14 +986,31 @@ export function ReportEditor({
             <SelectField
               label="Inspection location"
               required
-              options={EMIRATES}
+              // A report started from a booking carries the booking's address
+              // ("Al Barsha 2"), not an emirate. Without it as an option the
+              // select showed an empty "Select…" — inviting a re-pick that
+              // overwrote the real location. Same guard as the time select above.
+              options={
+                form.inspection_location && !(EMIRATES as readonly string[]).includes(form.inspection_location)
+                  ? [...EMIRATES, form.inspection_location]
+                  : EMIRATES
+              }
               value={form.inspection_location ?? ''}
               onChange={(e) => setText('inspection_location', e.target.value)}
+              disabled={locked}
             />
           </div>
         </SectionAccordion>
 
         {/* 4. Guided inspection */}
+        {training && (
+          <p className={cn('rounded-card border px-3 py-2.5 text-sm', unanswered ? 'border-attention/40 bg-attention-muted text-text-primary' : 'border-pass/30 bg-pass-muted text-text-primary')}>
+            {unanswered
+              ? `Training inspection — answer every check (Pass, Minor or Major). ${unanswered} still to answer.`
+              : 'Training inspection — every check answered.'}
+          </p>
+        )}
+        <StrictStatus.Provider value={training}>
         <div className="pt-1">
           <h2 className="mb-2 flex items-center gap-2 px-1 text-sm font-bold uppercase tracking-wide text-text-secondary">
             <ClipboardList size={16} className="text-accent" /> Inspection · {template.sections.length} sections
@@ -911,6 +1035,7 @@ export function ReportEditor({
             ))}
           </div>
         </div>
+        </StrictStatus.Provider>
 
         {/* Photo galleries — split into Exterior + Interior so inspectors upload
             in an organised way. Both are required to mark the report completed
@@ -1045,5 +1170,6 @@ export function ReportEditor({
         })}
       />
     </div>
+    </PhotoCleanupContext.Provider>
   )
 }

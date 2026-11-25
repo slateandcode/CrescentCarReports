@@ -18,7 +18,7 @@ import { IS_DEMO } from '@/lib/env'
 const MAX_CALLS = 30
 const WINDOW_SECONDS = 600
 
-export async function allowAiCall(userId: string, feature: 'polish' | 'summary'): Promise<boolean> {
+export async function allowAiCall(userId: string, feature: 'polish' | 'summary' | 'inquiry' | 'place'): Promise<boolean> {
   if (IS_DEMO) return true
   try {
     const supabase = createServiceClient()

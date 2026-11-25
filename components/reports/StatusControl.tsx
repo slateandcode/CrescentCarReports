@@ -1,5 +1,6 @@
 'use client'
 
+import { createContext, useContext } from 'react'
 import { cn } from '@/lib/utils'
 import type { ChecklistStatus, Severity } from '@/lib/report-types'
 import { STATUS_OPTIONS, STATUS_LABEL, SEVERITY_OPTIONS, SEVERITY_LABEL } from '@/lib/report-utils'
@@ -11,6 +12,12 @@ const ACTIVE_STYLES: Record<ChecklistStatus, string> = {
   na: 'bg-na text-white border-na',
 }
 
+/**
+ * Strict answering (training-session reports, v338): every check must be
+ * tapped — an untouched item shows NO status instead of the default Pass.
+ */
+export const StrictStatus = createContext(false)
+
 /** Pass / Minor Issue / Major Issue buttons, sized for one-handed phone use. */
 export function StatusSegmentedControl({
   value,
@@ -19,11 +26,13 @@ export function StatusSegmentedControl({
   value?: ChecklistStatus
   onChange: (status: ChecklistStatus) => void
 }) {
+  const strict = useContext(StrictStatus)
   return (
     <div className="grid grid-cols-3 gap-1.5">
       {STATUS_OPTIONS.map((status) => {
-        // Default-pass (brief item 4): an untouched item shows Pass pre-selected.
-        const active = (value ?? 'pass') === status
+        // Default-pass (brief item 4): an untouched item shows Pass pre-selected —
+        // except on a training report, where every check must be answered.
+        const active = (strict ? value : (value ?? 'pass')) === status
         return (
           <button
             key={status}

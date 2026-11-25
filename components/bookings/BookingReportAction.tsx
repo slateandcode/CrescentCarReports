@@ -32,7 +32,7 @@ export function BookingReportAction({
   function create() {
     setError(null)
     startTransition(async () => {
-      const res = await createReportFromBooking(bookingId)
+      const res = await createReportFromBooking(bookingId).catch(() => ({ ok: false as const, error: 'Could not reach the server. Check your connection and try again.' }))
       if (res && !res.ok) setError(res.error || 'Could not create report.')
     })
   }

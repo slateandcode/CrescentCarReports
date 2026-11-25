@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { Loader2, Wand2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useAiApply } from './PolishButton'
 
 /**
  * "Generate AI Summary" — asks /api/generate-summary to write the final Inspector
@@ -13,11 +14,15 @@ import { cn } from '@/lib/utils'
  */
 export function GenerateSummaryButton({
   reportId,
+  current,
   onFlush,
   onGenerated,
   className,
 }: {
   reportId: string
+  /** The summary box's live text. A draft that lands after the inspector typed
+   *  in it is offered (Replace / Keep mine), never written over their words. */
+  current: string
   /** Persist pending editor edits first — the API drafts from server-side data, so
    *  without this a finding entered within the autosave window is silently omitted.
    *  Resolves false when the flush could not persist everything (dead zone,
@@ -28,9 +33,12 @@ export function GenerateSummaryButton({
 }) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const ai = useAiApply(current, onGenerated)
 
   async function generate() {
     if (loading) return
+    // Snapshot BEFORE the flush: typing during the flush counts as an edit too.
+    const sent = ai.begin()
     setLoading(true)
     setError(null)
     try {
@@ -52,7 +60,7 @@ export function GenerateSummaryButton({
       if (!res.ok || !data?.text) {
         throw new Error(data?.error || 'Could not generate the summary. Please try again.')
       }
-      onGenerated(data.text)
+      ai.resolve(sent, data.text)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Something went wrong.')
     } finally {
@@ -61,21 +69,24 @@ export function GenerateSummaryButton({
   }
 
   return (
-    <span className="inline-flex items-center gap-2">
+    <span className="inline-flex flex-wrap items-center gap-x-2">
       {error && <span className="text-xs text-fail">{error}</span>}
-      <button
-        type="button"
-        onClick={generate}
-        disabled={loading}
-        title="Draft the Inspector Summary from the inspection data"
-        className={cn(
-          'inline-flex items-center gap-1 text-xs font-semibold text-accent transition-colors hover:text-accent-hover disabled:cursor-not-allowed disabled:opacity-40',
-          className,
-        )}
-      >
-        {loading ? <Loader2 size={12} className="animate-spin" /> : <Wand2 size={12} />}
-        {loading ? 'Generating…' : 'Generate AI Summary'}
-      </button>
+      {ai.controls}
+      {!ai.offering && (
+        <button
+          type="button"
+          onClick={generate}
+          disabled={loading}
+          title="Draft the Inspector Summary from the inspection data"
+          className={cn(
+            'inline-flex min-h-[36px] items-center gap-1 text-xs font-semibold text-accent transition-colors hover:text-accent-hover disabled:cursor-not-allowed disabled:opacity-40',
+            className,
+          )}
+        >
+          {loading ? <Loader2 size={12} className="animate-spin" /> : <Wand2 size={12} />}
+          {loading ? 'Generating…' : 'Generate AI Summary'}
+        </button>
+      )}
     </span>
   )
 }

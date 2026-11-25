@@ -12,6 +12,6 @@ export const config = {
   // platform paths. `.netlify/functions/*` (e.g. the background PDF renderer) must
   // bypass the auth redirect — those functions do their own secret-based auth.
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|icon.png|\\.netlify|.*\\.(?:png|jpg|jpeg|svg|webp|ico)$).*)',
+    '/((?!_next/static|_next/image|favicon.ico|icon.png|manifest.webmanifest|\\.netlify|.*\\.(?:png|jpg|jpeg|svg|webp|ico)$).*)',
   ],
 }

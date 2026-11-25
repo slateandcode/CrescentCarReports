@@ -1,83 +1,118 @@
-import Link from 'next/link'
-import { Plus, CalendarDays, CalendarX } from 'lucide-react'
 import { requireUser } from '@/lib/auth'
-import { getBookings, type BookingListFilters } from '@/lib/bookings-data'
-import { BookingFilters } from '@/components/bookings/BookingFilters'
-import { BookingCard } from '@/components/bookings/BookingCard'
-import type { BookingStatus } from '@/lib/booking-types'
+import { dubaiToday, getAssignContext, getBookingsBoard, getTeamSchedule } from '@/lib/bookings-data'
+import { IS_DEMO } from '@/lib/env'
+import { redirect } from 'next/navigation'
+import { FinishBookingProvider, NewBookingButton } from '@/components/bookings/v2/FinishBooking'
+import { QuickAvailability } from '@/components/bookings/v2/QuickAvailability'
+import { HowBookingWorks } from '@/components/bookings/v2/ProtocolDialog'
+import { NotificationRule, SlotSummary, StaffLegend } from '@/components/bookings/v2/BookingsV591'
+import { TodayBoard } from '@/components/bookings/v2/TodayBoard'
+import { TeamSchedule } from '@/components/bookings/v2/TeamSchedule'
+import { AssignPanel } from '@/components/bookings/v2/AssignPanel'
+import { BoardAutoRefresh } from '@/components/bookings/v2/BoardAutoRefresh'
+import { laneOrder } from '@/components/bookings/v2/laneTones'
+import { GHOST_BTN } from '@/components/bookings/v2/v591Styles'
+import { JOB_TYPE_LABELS, PUBLIC_SITE_URL, jobTypeOf, sourceOptionFromParam } from '@/lib/booking-types'
+import { bookingsRole } from '@/lib/bookings-access'
 
 export const metadata = { title: 'Bookings' }
 export const dynamic = 'force-dynamic'
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 export default async function BookingsPage({
   searchParams,
 }: {
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  // Inspectors get a read-only view of their own assigned jobs (RLS scopes the
-  // rows); admins see and manage everything.
-  const { profile } = await requireUser()
-  const isAdmin = profile.role === 'admin'
-  const sp = await searchParams
-  const filters: BookingListFilters = {
-    status: (sp.status as BookingStatus | 'all') ?? 'all',
-    fromDate: sp.from,
-    toDate: sp.to,
-  }
-  const bookings = await getBookings(filters)
-  const hasQuery = Boolean((sp.status && sp.status !== 'all') || sp.from || sp.to)
+  // The client's v591 Bookings page, 1:1 and in its order: Quick availability, the booking workflow,
+  // slots left, Awaiting payment, the notification rule, the inspector legend, the daily team schedule.
+  // Inspectors who aren't trainees get it too (read-only schedule, no dispatch); trainees keep My Jobs.
+  // Customer updates and Dispatch review appear only while there's something to act on.
+  const [session, sp] = await Promise.all([requireUser(), searchParams])
+  const { profile } = session
+  // Preview mode only: ?as=inspector shows the demo inspector's My Jobs.
+  const previewing = IS_DEMO && profile.role === 'admin' && sp.as === 'inspector'
+  if (previewing) redirect('/my-jobs?as=inspector')
+  const role = await bookingsRole(session)
+  if (!role) redirect('/my-jobs')
+  const manager = role === 'manager'
+
+  const today = dubaiToday()
+  const scheduleDate = sp.date && DATE_RE.test(sp.date) && !Number.isNaN(Date.parse(sp.date)) ? sp.date : today
+  // Marketing → "Create booking": ?enquiry=1&phone=…&source=… prefills the enquiry.
+  const leadSource = sourceOptionFromParam(sp.source, sp.attribution)
+  const lead = sp.enquiry && sp.phone ? { phone: sp.phone.slice(0, 32), sourceKey: leadSource?.key ?? null, sourceLabel: leadSource?.label ?? null } : null
+
+  const [board, schedule, assign] = await Promise.all([getBookingsBoard(), getTeamSchedule(scheduleDate), manager && sp.assign ? getAssignContext(sp.assign) : null])
+
+  const closeParams = new URLSearchParams()
+  for (const [k, v] of Object.entries(sp)) if (v && k !== 'assign') closeParams.set(k, v)
+  const closeHref = `/bookings${closeParams.size ? `?${closeParams}` : ''}`
+  const order = laneOrder(schedule.plans.map((p) => p.crew))
+  const otherDay = scheduleDate !== today ? new Date(`${scheduleDate}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }) : null
 
   return (
-    <div className="space-y-5">
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-display-sm text-text-primary">{isAdmin ? 'Bookings' : 'My Jobs'}</h1>
-        {isAdmin && (
-          <div className="flex gap-2">
-            <Link href="/bookings/schedule" className="btn-secondary">
-              <CalendarDays size={18} />
-              <span className="hidden sm:inline">Schedule</span>
-            </Link>
-            <Link href="/bookings/new" className="btn-primary">
-              <Plus size={18} />
-              <span className="hidden sm:inline">Add booking</span>
-            </Link>
+    <FinishBookingProvider today={today} openOnLoad={sp.new === '1'}>
+      {/* Once a minute, only while nobody is mid-task (no dialog open, no field focused or half-typed). */}
+      <BoardAutoRefresh />
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-x-5 gap-y-3 pb-0.5">
+          <div className="min-w-0">
+            <h1 className="text-[27px] font-bold leading-tight tracking-[-0.03em] text-text-primary">Bookings</h1>
+            <p className="text-[13px] leading-[1.55] text-text-secondary">Check the customer&apos;s requested time in seconds. Only collect booking details after they agree.</p>
           </div>
-        )}
+          <div className="flex flex-wrap gap-2">
+            <a href={PUBLIC_SITE_URL} target="_blank" rel="noreferrer" className={GHOST_BTN}>
+              Preview customer checkout
+            </a>
+            <NewBookingButton label="Manual booking" className={GHOST_BTN} />
+          </div>
+        </div>
+        <QuickAvailability today={today} lead={lead} />
+        <HowBookingWorks card />
+        <SlotSummary capacity={otherDay ? schedule.capacity : board.capacity} order={order} awaiting={board.awaiting.length} dayLabel={otherDay} />
+        <div id="waiting" className="scroll-mt-32 pt-1">
+          <TodayBoard board={board} params={sp} manager={manager} />
+        </div>
+        <NotificationRule />
+        <StaffLegend team={schedule.plans.map((p) => ({ id: p.crew.id, name: p.crew.name }))} order={order} />
+        <TeamSchedule data={schedule} today={today} inspector={sp.inspector ?? null} manager={manager} />
       </div>
 
-      <BookingFilters />
-
-      <p className="text-sm text-text-muted">
-        {bookings.length} {bookings.length === 1 ? 'booking' : 'bookings'}
-      </p>
-
-      {bookings.length === 0 ? (
-        <div className="card-base flex flex-col items-center justify-center px-6 py-16 text-center">
-          <CalendarX size={28} className="text-text-muted" />
-          <h3 className="mt-3 text-lg font-semibold text-text-primary">
-            {hasQuery ? 'No matching bookings' : isAdmin ? 'No bookings yet' : 'No jobs assigned yet'}
-          </h3>
-          <p className="mt-1 max-w-xs text-sm text-text-secondary">
-            {hasQuery
-              ? 'Try a different status or date range.'
-              : isAdmin
-                ? 'Paid website bookings appear here automatically — or add a phone booking.'
-                : 'Inspections assigned to you will show up here.'}
-          </p>
-          {!hasQuery && isAdmin && (
-            <Link href="/bookings/new" className="btn-primary mt-5">
-              <Plus size={18} />
-              Add booking
-            </Link>
-          )}
-        </div>
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {bookings.map((b) => (
-            <BookingCard key={b.id} booking={b} isAdmin={isAdmin} />
-          ))}
-        </div>
+      {assign && (
+        <AssignPanel
+          key={assign.booking.id}
+          booking={{
+            id: assign.booking.id,
+            customer_name: assign.booking.customer_name,
+            customer_phone: assign.booking.customer_phone,
+            address: assign.booking.address,
+            emirate: assign.booking.emirate,
+            location_lat: assign.booking.location_lat,
+            location_lng: assign.booking.location_lng,
+            inspection_date: assign.booking.inspection_date,
+            slot_time: assign.booking.slot_time,
+            total_price: assign.booking.total_price,
+            paid_at: assign.booking.paid_at,
+            assigned_inspector: assign.booking.assigned_inspector,
+            car_year: assign.booking.car_year,
+            car_make: assign.booking.car_make,
+            car_model: assign.booking.car_model,
+            payment_method: assign.booking.payment_method,
+            deposit_aed: assign.booking.deposit_aed ?? null,
+            balance_paid_at: assign.booking.balance_paid_at ?? null,
+            cash_collected_at: assign.booking.cash_collected_at,
+            jobLabel: JOB_TYPE_LABELS[jobTypeOf(assign.booking)],
+          }}
+          job={assign.item}
+          candidates={assign.candidates}
+          phones={Object.fromEntries(board.team.map((i) => [i.id, i.phone ?? '']))}
+          queuePos={assign.queuePos}
+          today={today}
+          closeHref={closeHref}
+        />
       )}
-    </div>
+    </FinishBookingProvider>
   )
 }

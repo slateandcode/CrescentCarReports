@@ -45,6 +45,19 @@ const config: Config = {
         'text-primary': 'var(--color-text-primary)',
         'text-secondary': 'var(--color-text-secondary)',
         'text-muted': 'var(--color-text-muted)',
+        // Channels, not a hex var, so opacity modifiers (bg-subtle/50) actually compile.
+        subtle: 'rgb(var(--subtle-rgb) / <alpha-value>)',
+
+        // Owner dashboard charts (theme-switched, see globals.css).
+        'chart-1': 'rgb(var(--chart-1) / <alpha-value>)',
+        'chart-2': 'rgb(var(--chart-2) / <alpha-value>)',
+        'chart-3': 'rgb(var(--chart-3) / <alpha-value>)',
+        'chart-4': 'rgb(var(--chart-4) / <alpha-value>)',
+        'chart-5': 'rgb(var(--chart-5) / <alpha-value>)',
+        'chart-6': 'rgb(var(--chart-6) / <alpha-value>)',
+        'chart-7': 'rgb(var(--chart-7) / <alpha-value>)',
+        'chart-positive': 'rgb(var(--chart-positive) / <alpha-value>)',
+        'teal-soft': 'rgb(var(--brand-teal-soft) / <alpha-value>)',
 
         // Light surfaces — used by the printable report document.
         'doc-bg': '#FFFFFF',
@@ -110,6 +123,11 @@ const config: Config = {
         scaleIn: {
           from: { opacity: '0', transform: 'scale(0.96)' },
           to: { opacity: '1', transform: 'scale(1)' },
+        },
+        // The top loading bar while a page loads (components/layout/LinkPending.tsx).
+        'nav-progress': {
+          '0%': { transform: 'translateX(-100%)' },
+          '100%': { transform: 'translateX(300%)' },
         },
       },
       transitionTimingFunction: {

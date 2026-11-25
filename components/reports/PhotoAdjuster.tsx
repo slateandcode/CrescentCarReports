@@ -6,6 +6,7 @@ import { Check, Crop, Loader2, Maximize2, RotateCcw, RotateCw, Trash2, X } from 
 import { rotatePhoto } from '@/lib/photo-client'
 import type { PhotoRef } from '@/lib/report-types'
 import { cn } from '@/lib/utils'
+import { useRetirePhoto } from './photo-cleanup'
 
 interface Props {
   photo: PhotoRef
@@ -34,6 +35,7 @@ export function PhotoAdjuster({
 }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const retirePhoto = useRetirePhoto()
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -48,6 +50,9 @@ export function PhotoAdjuster({
     setError(null)
     try {
       onChange(await rotatePhoto(photo, deg))
+      // The pre-rotation file is still what the SAVED report points at — queue it
+      // for deletion after a save without it lands, never delete it now.
+      retirePhoto(photo)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not rotate the photo.')
     } finally {
@@ -71,7 +76,7 @@ export function PhotoAdjuster({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-7 w-7 items-center justify-center rounded-full text-text-secondary hover:bg-surface hover:text-text-primary"
+            className="-m-1 flex h-9 w-9 items-center justify-center rounded-full text-text-secondary hover:bg-surface hover:text-text-primary"
             aria-label="Close"
           >
             <X size={16} />

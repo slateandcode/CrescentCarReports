@@ -1,6 +1,7 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Download, Loader2, Printer } from 'lucide-react'
 
 /**
@@ -30,6 +31,14 @@ export function PrintButton({
 }) {
   const [busy, setBusy] = useState(false)
   const [fallback, setFallback] = useState(false)
+  // "Couldn't reach the server" notice after a probe that got no answer. Clears
+  // itself; Download stays Download so the next tap simply retries.
+  const [netError, setNetError] = useState(false)
+  useEffect(() => {
+    if (!netError) return
+    const t = setTimeout(() => setNetError(false), 6000)
+    return () => clearTimeout(t)
+  }, [netError])
 
   // The route 302-redirects to a short-lived signed Supabase URL for the file
   // (the bytes never stream back through the Netlify function — that overflowed
@@ -115,7 +124,20 @@ export function PrintButton({
       // guard anyway so a surprise rejection degrades to the old behaviour
       // (render last-saved state) rather than aborting the download.
       if (beforeDownload) await beforeDownload().catch(() => {})
-      const result = await probe(target)
+      // A probe that never got an answer (dropped connection, the 40s timeout
+      // abort) says nothing about the server — it's the phone's signal. Falling
+      // back to Print there turned Download into Print for the rest of the
+      // session after a single dead zone; keep Download and say what happened.
+      let result: ProbeResult | 'unreachable'
+      try {
+        result = await probe(target)
+      } catch {
+        result = 'unreachable'
+      }
+      if (result === 'unreachable') {
+        setNetError(true)
+        return
+      }
       if (result === 'unauthorized') {
         // Session lapsed mid-shift — routine for inspectors on the road. Send them
         // to sign in and back to the report. The print fallback is NOT the answer
@@ -127,7 +149,8 @@ export function PrintButton({
       if (result !== 'ok') throw new Error('PDF unavailable')
       window.location.href = target
     } catch {
-      // Server render unavailable — fall back to printing the clean report.
+      // The server ANSWERED with a failure (render 500 / 404): its PDF is
+      // unavailable — fall back to printing the clean report.
       setFallback(true)
       fallbackPrint()
     } finally {
@@ -136,21 +159,40 @@ export function PrintButton({
   }
 
   return (
-    <button
-      type="button"
-      onClick={fallback ? fallbackPrint : downloadPdf}
-      disabled={busy}
-      className={className ?? 'btn-primary'}
-      title={fallback ? 'Open the browser print dialog' : 'Download a print-ready A4 PDF'}
-    >
-      {busy ? (
-        <Loader2 size={16} className="animate-spin" />
-      ) : fallback ? (
-        <Printer size={16} />
-      ) : (
-        <Download size={16} />
-      )}
-      {busy ? busyLabel : fallback ? fallbackLabel : label}
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          setNetError(false)
+          void (fallback ? fallbackPrint() : downloadPdf())
+        }}
+        disabled={busy}
+        className={className ?? 'btn-primary'}
+        title={fallback ? 'Open the browser print dialog' : 'Download a print-ready A4 PDF'}
+      >
+        {busy ? (
+          <Loader2 size={16} className="animate-spin" />
+        ) : fallback ? (
+          <Printer size={16} />
+        ) : (
+          <Download size={16} />
+        )}
+        {busy ? busyLabel : fallback ? fallbackLabel : label}
+      </button>
+      {/* Portalled + fixed: out of flow wherever the button sits (the editor's
+          4-column action grid), and not trapped by that bar's backdrop-blur
+          (which makes it the containing block for fixed children). Only ever
+          set after a click, so `document` exists. */}
+      {netError &&
+        createPortal(
+          <p
+            role="alert"
+            className="no-print fixed left-1/2 top-20 z-40 w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 rounded-card border border-fail/30 bg-card px-3 py-2.5 text-center text-sm font-medium text-fail shadow-lg"
+          >
+            Couldn’t reach the server — try again.
+          </p>,
+          document.body,
+        )}
+    </>
   )
 }

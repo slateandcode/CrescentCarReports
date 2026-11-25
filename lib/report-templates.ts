@@ -419,7 +419,7 @@ export const REPORT_OPTIONS: ReportOption[] = [
     popular: false,
     description:
       'The Premium inspection, delivered as an Alpha Worldwide branded report.',
-    ctaLabel: 'Start Alpha Report',
+    ctaLabel: 'Start Alpha report',
   },
   {
     // Built the same way as Alpha: Premium's scope verbatim, Cash & Cars'
@@ -432,7 +432,7 @@ export const REPORT_OPTIONS: ReportOption[] = [
     popular: false,
     description:
       'The Premium inspection, delivered as a Cash & Cars branded report.',
-    ctaLabel: 'Start Cash & Cars Report',
+    ctaLabel: 'Start Cash & Cars report',
   },
 ]
 

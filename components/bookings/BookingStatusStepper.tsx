@@ -39,7 +39,7 @@ export function BookingStatusStepper({
     setError(null)
     setTarget(status)
     startTransition(async () => {
-      const res = await updateBookingStatus(bookingId, status)
+      const res = await updateBookingStatus(bookingId, status).catch(() => ({ ok: false as const, error: 'Could not reach the server. Check your connection and try again.' }))
       if (!res.ok) {
         setError(res.error || 'Could not update status.')
         setTarget(null)
@@ -52,12 +52,10 @@ export function BookingStatusStepper({
 
   if (current === 'cancelled') {
     return (
-      <section className="card-base p-5">
+      <section className="rounded-card-lg border border-fail/30 bg-card p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-text-secondary">
-              Pipeline
-            </h2>
+            <h2 className="text-[15px] font-semibold text-text-primary">Pipeline</h2>
             <span className="mt-2 inline-flex items-center rounded-tag border border-fail/30 bg-fail-muted px-2 py-0.5 text-sm font-semibold text-fail">
               Cancelled / Refunded
             </span>
@@ -84,11 +82,11 @@ export function BookingStatusStepper({
   const currentIndex = STAGES.indexOf(current) // -1 while pending_payment
 
   return (
-    <section className="card-base p-5">
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-text-secondary">Pipeline</h2>
+    <section className="rounded-card-lg border border-border bg-card p-4 sm:p-5">
+      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h2 className="text-[15px] font-semibold text-text-primary">Pipeline</h2>
         {current === 'pending_payment' && (
-          <span className="text-xs font-medium text-attention">Awaiting payment</span>
+          <span className="text-[12.5px] font-semibold text-attention">Awaiting payment</span>
         )}
       </div>
 
@@ -104,13 +102,14 @@ export function BookingStatusStepper({
                 onClick={() => go(s)}
                 disabled={pending}
                 title={`Move to “${STATUS_LABELS[s]}”`}
+                aria-current={isCurrent ? 'step' : undefined}
                 className={cn(
-                  'flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-xs font-bold transition-colors',
+                  'flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-xs font-bold tabular-nums transition-colors',
                   done
                     ? 'border-accent bg-accent text-black'
                     : isCurrent
-                      ? 'border-accent bg-accent-muted text-accent'
-                      : 'border-border bg-card text-text-muted hover:border-border-hover hover:text-text-secondary',
+                      ? 'border-accent bg-accent-muted text-accent ring-2 ring-accent/25'
+                      : 'border-border bg-card text-text-secondary hover:border-border-hover hover:text-text-primary',
                 )}
               >
                 {isTarget && pending ? (
@@ -123,14 +122,14 @@ export function BookingStatusStepper({
               </button>
               <span
                 className={cn(
-                  'text-sm',
+                  'whitespace-nowrap text-[13.5px]',
                   isCurrent ? 'font-semibold text-text-primary' : 'text-text-secondary',
                 )}
               >
                 {STATUS_LABELS[s]}
               </span>
               {i < STAGES.length - 1 && (
-                <span className="hidden h-px flex-1 bg-border sm:mx-2 sm:block" />
+                <span className={cn('hidden h-px flex-1 sm:mx-3 sm:block', done ? 'bg-accent/60' : 'bg-border')} />
               )}
             </li>
           )
@@ -142,7 +141,7 @@ export function BookingStatusStepper({
           {error}
         </p>
       )}
-      <p className="mt-3 text-xs text-text-muted">
+      <p className="mt-3 text-[12px] text-text-secondary">
         Tap a stage to move this booking. Use “Cancel / refund” to close it.
       </p>
     </section>

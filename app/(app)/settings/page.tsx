@@ -1,8 +1,8 @@
 import { format } from 'date-fns'
-import { Mail, ShieldCheck } from 'lucide-react'
+import { ShieldCheck } from 'lucide-react'
 import { requireUser } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
-import { isPast } from '@/lib/utils'
+import { cn, isPast } from '@/lib/utils'
 import { IS_DEMO } from '@/lib/env'
 import { LogoutButton } from '@/components/auth/LogoutButton'
 import { ProfileForm } from '@/components/settings/ProfileForm'
@@ -13,13 +13,33 @@ import { TeamMembers } from '@/components/settings/TeamMembers'
 export const metadata = { title: 'Settings' }
 export const dynamic = 'force-dynamic'
 
-export default async function SettingsPage() {
-  const { profile } = await requireUser()
-  const isAdmin = profile.role === 'admin'
+/** A settings section: its heading and one line of why above the panel, not inside a box of its own. */
+function Section({ title, sub, children, className }: { title: string; sub?: string; children: React.ReactNode; className?: string }) {
+  return (
+    <section className={className}>
+      <div className="mb-2.5 px-0.5">
+        <h2 className="text-[15px] font-semibold text-text-primary">{title}</h2>
+        {sub && <p className="mt-0.5 text-[13px] text-text-secondary">{sub}</p>}
+      </div>
+      {children}
+    </section>
+  )
+}
 
-  // Admins see outstanding invites.
+/**
+ * Settings: the person's own profile leads (who they are, their role, sign
+ * out), then — for the CEO / manager — the team and invites; the device's
+ * appearance last.
+ */
+export default async function SettingsPage() {
+  const { profile, developer, manager, access } = await requireUser()
+  const isAdmin = profile.role === 'admin'
+  // Invites and team access are the CEO's; the manager sees the team (days off, home bases).
+  const isCeo = access === 'ceo'
+
+  // The CEO sees outstanding invites.
   let invites: { id: string; email: string; role: string; expires_at: string; used_at: string | null }[] = []
-  if (isAdmin && !IS_DEMO) {
+  if (isCeo && !IS_DEMO) {
     const supabase = await createClient()
     const { data } = await supabase
       .from('inspector_invites')
@@ -28,10 +48,11 @@ export default async function SettingsPage() {
       .limit(20)
     invites = data || []
   }
+  const roleLabel = developer ? 'Developer · full access' : manager ? 'Admin · inspector' : isCeo ? 'CEO' : profile.role
 
   return (
-    <div className="mx-auto max-w-2xl space-y-6">
-      <h1 className="text-display-sm text-text-primary">Settings</h1>
+    <div className="mx-auto max-w-2xl space-y-7">
+      <h1 className="text-[26px] font-semibold leading-tight tracking-tight text-text-primary sm:text-[30px]">Settings</h1>
 
       {IS_DEMO && (
         <div className="rounded-card border border-accent/30 bg-accent-muted p-3 text-sm text-accent">
@@ -40,63 +61,68 @@ export default async function SettingsPage() {
         </div>
       )}
 
-      <section className="card-base p-5">
-        <h2 className="mb-4 text-lg font-semibold text-text-primary">Your profile</h2>
-        <ProfileForm profile={profile} />
-        <div className="mt-4 flex items-center justify-between border-t border-border pt-4">
-          <span className="inline-flex items-center gap-1.5 text-sm capitalize text-text-secondary">
-            <ShieldCheck size={15} className="text-accent" /> {profile.role}
+      {/* You: name, role and sign-out up top, then the details you can change. */}
+      <section aria-label="Your profile" className="overflow-hidden rounded-card-lg border border-border bg-card">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-5 pb-4 pt-5">
+          <span className="grid h-12 w-12 shrink-0 place-items-center rounded-full bg-subtle text-lg font-semibold uppercase text-text-primary">
+            {(profile.full_name || profile.email).slice(0, 1)}
           </span>
-          <LogoutButton />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-lg font-semibold leading-tight text-text-primary">{profile.full_name || profile.email}</p>
+            <p className="mt-0.5 inline-flex items-center gap-1.5 text-[13px] capitalize text-text-secondary">
+              <ShieldCheck size={14} className="text-accent" /> {roleLabel}
+            </p>
+          </div>
+          <LogoutButton className="min-h-[44px]" />
+        </div>
+        <div className="border-t border-border px-5 py-5">
+          <h2 className="mb-3 text-[15px] font-semibold text-text-primary">Your profile</h2>
+          <ProfileForm profile={profile} />
         </div>
       </section>
 
-      <section className="card-base p-5">
-        <h2 className="mb-4 text-lg font-semibold text-text-primary">Preferences</h2>
-        <PreferencesForm />
-      </section>
+      {isAdmin && <TeamMembers currentUserId={profile.id} />}
 
-      {isAdmin && (
-        <section className="card-base p-5">
-          <h2 className="text-lg font-semibold text-text-primary">Invite a team member</h2>
-          <p className="mb-4 mt-0.5 text-sm text-text-secondary">
-            Crescent Car Reports is invite-only. Generate a secure link for a new inspector or admin.
-          </p>
-          <InviteForm />
+      {isCeo && (
+        <Section title="Invite a team member" sub="Invite-only: generate a secure sign-up link.">
+          <div className="rounded-card-lg border border-border bg-card p-5">
+            <InviteForm />
 
-          {invites.length > 0 && (
-            <div className="mt-6">
-              <h3 className="mb-2 text-sm font-semibold text-text-secondary">Recent invites</h3>
-              <ul className="divide-y divide-border">
-                {invites.map((inv) => {
-                  const expired = isPast(inv.expires_at)
-                  const state = inv.used_at ? 'Used' : expired ? 'Expired' : 'Pending'
-                  return (
-                    <li key={inv.id} className="flex items-center gap-3 py-2.5 text-sm">
-                      <Mail size={15} className="text-text-muted" />
-                      <span className="min-w-0 flex-1 truncate text-text-primary">{inv.email}</span>
-                      <span className="hidden capitalize text-text-muted sm:inline">{inv.role}</span>
-                      <span
-                        className={
-                          state === 'Used'
-                            ? 'text-pass'
-                            : state === 'Expired'
-                              ? 'text-text-muted'
-                              : 'text-attention'
-                        }
-                      >
-                        {state}
-                      </span>
-                    </li>
-                  )
-                })}
-              </ul>
-            </div>
-          )}
-        </section>
+            {invites.length > 0 && (
+              <div className="mt-6 border-t border-border pt-4">
+                <h3 className="mb-1 text-[13px] font-semibold text-text-secondary">Recent invites</h3>
+                <ul className="divide-y divide-border">
+                  {invites.map((inv) => {
+                    const expired = isPast(inv.expires_at)
+                    const state = inv.used_at ? 'Used' : expired ? 'Expired' : 'Pending'
+                    return (
+                      <li key={inv.id} className="flex items-center gap-3 py-2.5 text-sm">
+                        <span className="min-w-0 flex-1 truncate text-text-primary">{inv.email}</span>
+                        {/* role 'admin' is CEO access; Admin / Trainers are invited as inspectors. */}
+                        <span className="hidden text-text-secondary sm:inline">{inv.role === 'admin' ? 'CEO' : 'Inspector'}</span>
+                        <span
+                          className={cn(
+                            'font-medium',
+                            state === 'Used' ? 'text-pass' : state === 'Expired' ? 'text-text-muted' : 'text-attention',
+                          )}
+                        >
+                          {state}
+                        </span>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            )}
+          </div>
+        </Section>
       )}
 
-      {isAdmin && <TeamMembers currentUserId={profile.id} />}
+      <Section title="Preferences">
+        <div className="rounded-card-lg border border-border bg-card p-5">
+          <PreferencesForm />
+        </div>
+      </Section>
 
       <p className="text-center text-xs text-text-muted">
         Member since {format(new Date(profile.created_at), 'MMMM yyyy')} · Crescent Car Reports by Crescent Car Check

@@ -1,7 +1,7 @@
 'use client'
 
-import { memo, useCallback, useEffect, useRef } from 'react'
-import { AlertTriangle, Camera, Wand2 } from 'lucide-react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { AlertTriangle, Camera, Plus, Wand2 } from 'lucide-react'
 import type { ChecklistItemDef } from '@/lib/report-templates'
 import type { ChecklistItemState, ChecklistStatus, PhotoRef } from '@/lib/report-types'
 import { itemStatus, isIssue, decodeDot } from '@/lib/report-utils'
@@ -52,6 +52,10 @@ function ChecklistItemCardImpl({
   const status = itemStatus(state)
   const showIssue = isIssue(status)
   const photos = state.photos ?? []
+  // v456: a note and photos can go on ANY status — on a Pass they stay tucked
+  // behind "+ Note" / "+ Photos" so the list stays quick to tap through.
+  const [passNote, setPassNote] = useState(Boolean(state.commentManual && state.comment?.trim()))
+  const [passPhotos, setPassPhotos] = useState(false)
   const selected = state.commonIssues ?? []
   // Once the inspector edits the comment, stop auto-overwriting it. Initialise from
   // the persisted `commentManual` flag, NOT comment presence — auto-generated
@@ -219,14 +223,14 @@ function ChecklistItemCardImpl({
         {status && (
           <div className="mt-3 space-y-3 border-t border-border pt-3">
             <div>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-x-2">
                 <p className="label-base !mb-0">Report comment</p>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center justify-end gap-x-3">
                   <PolishButton text={state.comment ?? ''} onPolished={setComment} />
                   <button
                     type="button"
                     onClick={regenerateAccident}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:text-accent-hover"
+                    className="inline-flex min-h-[36px] items-center gap-1 text-xs font-medium text-accent hover:text-accent-hover"
                   >
                     <Wand2 size={12} /> Auto-write
                   </button>
@@ -241,7 +245,7 @@ function ChecklistItemCardImpl({
             </div>
 
             <div>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-x-2">
                 <p className="label-base !mb-0">Inspector note (optional)</p>
                 <PolishButton text={state.notes ?? ''} onPolished={setNotes} />
               </div>
@@ -290,6 +294,33 @@ function ChecklistItemCardImpl({
       <StatusSegmentedControl value={status} onChange={setStatus} />
 
       {item.hint && !showIssue && <p className="mt-2 text-xs text-text-muted">{item.hint}</p>}
+
+      {status && !showIssue && !tyre && (!passNote || (!passPhotos && photos.length === 0)) && (
+        <div className="mt-1 flex gap-1">
+          {/* 36px-tall tap targets (padded, not bigger text) — easy to hit on a phone. */}
+          {!passNote && (
+            <button type="button" onClick={() => setPassNote(true)} className="-ml-2 inline-flex min-h-[36px] items-center gap-1 px-2 text-xs font-medium text-text-secondary hover:text-text-primary">
+              <Plus size={12} /> Note
+            </button>
+          )}
+          {!passPhotos && photos.length === 0 && (
+            <button type="button" onClick={() => setPassPhotos(true)} className={cn('inline-flex min-h-[36px] items-center gap-1 px-2 text-xs font-medium text-text-secondary hover:text-text-primary', passNote && '-ml-2')}>
+              <Plus size={12} /> Photos
+            </button>
+          )}
+        </div>
+      )}
+      {status && !showIssue && passNote && (
+        <label className="mt-3 block border-t border-border pt-3">
+          <span className="label-base">Report comment (optional)</span>
+          <textarea
+            value={state.comment ?? ''}
+            onChange={(e) => setComment(e.target.value)}
+            placeholder="Shown on the report under this check…"
+            className="input-base min-h-[56px] resize-y text-sm"
+          />
+        </label>
+      )}
 
       {/* Tyre evidence is mandatory regardless of status. */}
       {tyre && (
@@ -344,7 +375,7 @@ function ChecklistItemCardImpl({
                       type="button"
                       onClick={() => toggleIssue(label)}
                       className={cn(
-                        'rounded-tag border px-2.5 py-1 text-xs font-medium transition-colors',
+                        'inline-flex min-h-[36px] items-center rounded-tag border px-2.5 py-1 text-xs font-medium transition-colors',
                         active
                           ? 'border-accent bg-accent-muted text-accent'
                           : 'border-border bg-surface text-text-secondary hover:border-border-hover',
@@ -369,14 +400,14 @@ function ChecklistItemCardImpl({
           </label>
 
           <div>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
               <p className="label-base !mb-0">Report comment</p>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center justify-end gap-x-3">
                 <PolishButton text={state.comment ?? ''} onPolished={setComment} />
                 <button
                   type="button"
                   onClick={regenerate}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:text-accent-hover"
+                  className="inline-flex min-h-[36px] items-center gap-1 text-xs font-medium text-accent hover:text-accent-hover"
                 >
                   <Wand2 size={12} /> Auto-write
                 </button>
@@ -391,7 +422,7 @@ function ChecklistItemCardImpl({
           </div>
 
           <div>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
               <p className="label-base !mb-0">Inspector note (optional)</p>
               <PolishButton text={state.notes ?? ''} onPolished={setNotes} />
             </div>
@@ -406,7 +437,7 @@ function ChecklistItemCardImpl({
       )}
 
       {/* Photos — always available; mandatory for issues + tyres. */}
-      {(showIssue || tyre || photos.length > 0) && (
+      {(showIssue || tyre || photos.length > 0 || passPhotos) && (
         <div className={cn(showIssue ? '' : 'mt-3 border-t border-border pt-3')}>
           <p className="label-base flex items-center gap-1.5">
             <Camera size={13} />

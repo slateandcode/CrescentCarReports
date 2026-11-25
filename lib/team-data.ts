@@ -11,8 +11,9 @@ import type { InspectorProfile } from './report-types'
 /** All team members, admins first then alphabetical. */
 export async function getTeamMembers(): Promise<InspectorProfile[]> {
   if (IS_DEMO) {
-    const { DEMO_SESSION } = await import('@/lib/demo')
-    return [DEMO_SESSION.profile]
+    const [{ DEMO_TEAM }, { demoBookingsState }] = await Promise.all([import('@/lib/demo'), import('@/lib/bookings-demo')])
+    const offs = new Map(demoBookingsState().inspectors.map((i) => [i.id, i.day_off]))
+    return DEMO_TEAM.map((m) => ({ ...m, day_off: offs.get(m.id) ?? null }))
   }
   const supabase = await createClient()
   const { data } = await supabase
@@ -27,8 +28,8 @@ export async function getTeamMembers(): Promise<InspectorProfile[]> {
 /** One member's profile (admin view). */
 export async function getMemberById(id: string): Promise<InspectorProfile | null> {
   if (IS_DEMO) {
-    const { DEMO_SESSION } = await import('@/lib/demo')
-    return DEMO_SESSION.profile.id === id ? DEMO_SESSION.profile : null
+    const { DEMO_TEAM } = await import('@/lib/demo')
+    return DEMO_TEAM.find((m) => m.id === id) ?? null
   }
   const supabase = await createClient()
   const { data } = await supabase.from('inspector_profiles').select('*').eq('id', id).maybeSingle()

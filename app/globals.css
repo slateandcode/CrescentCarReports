@@ -19,6 +19,8 @@
 
   :root,
   [data-theme='dark'] {
+    /* Native scrollbars and form controls follow the theme (a white scroll track on the dark schedule otherwise). */
+    color-scheme: dark;
     --color-background: #0a0a0a;
     --color-surface: #111111;
     --color-card: #1a1a1a;
@@ -27,10 +29,119 @@
     --color-border-hover: #3a3a3a;
     --color-text-primary: #ffffff;
     --color-text-secondary: #a0a0a0;
-    --color-text-muted: #555555;
+    --color-text-muted: #727272;
+    --color-subtle: #222222;
+    --subtle-rgb: 34 34 34;
+
+    /* Owner dashboard (Home) chart palette, "R G B" channel form. The client's
+       teal (#103C3B) disappears on near-black, so the dark theme uses lifted
+       tints of the same hues; gold reads on both. */
+    --chart-1: 111 194 182;
+    --chart-2: 245 184 0;
+    --chart-3: 62 138 130;
+    --chart-4: 205 214 212;
+    --chart-5: 224 154 75;
+    --chart-6: 82 88 86;
+    --chart-7: 111 163 216;
+    --chart-positive: 52 196 111;
+    --brand-teal-soft: 111 194 182;
+
+    /* Bookings page, the client's v591 (light values are v591's own; these are their dark-theme equivalents). */
+    --bk-card-border: #2c3330;
+    --bk-label: #9a9a94;
+    --bk-faint: #8a8a84;
+    --bk-field-border: #363636;
+    --bk-seg-text: #d0d0cb;
+    --bk-seg-sub: #8f8c84;
+    --bk-ink: #f2f2f0;
+    --bk-ink-text: #111111;
+    --bk-ink-sub: #555551;
+    --bk-teal: #6fc2b6;
+    --bk-teal-text: #0b2322;
+    --bk-teal-ink: #8fd3c8;
+    --bk-gold: #ffbf00;
+    --bk-gold-border: #e9ae00;
+    --bk-eyebrow: #f5b800;
+    --bk-rule: #262626;
+    --bk-logic-bg: rgba(111, 194, 182, 0.08);
+    --bk-logic-border: rgba(111, 194, 182, 0.3);
+    --bk-logic-text: #8fd3c8;
+    --bk-step-bg: #262626;
+    --bk-step-text: #a6aea8;
+    --bk-step-label: #9aa39c;
+    --bk-arrow: #4a504c;
+    --bk-sum-bg: rgba(111, 194, 182, 0.08);
+    --bk-sum-border: rgba(111, 194, 182, 0.25);
+    --bk-sum-label: #9aa39c;
+    --bk-sum-value: #e6f1ef;
+    --bk-pend-bg: rgba(245, 184, 0, 0.07);
+    --bk-pend-border: rgba(245, 184, 0, 0.4);
+    --bk-pend-edge: #e0a800;
+    --bk-pend-badge-bg: #f5c94a;
+    --bk-pend-badge-text: #3d2c00;
+    --bk-pend-badge-border: #d4af3a;
+    --bk-loc-bg: rgba(111, 194, 182, 0.1);
+    --bk-loc-border: rgba(111, 194, 182, 0.28);
+    --bk-loc-text: #9fdcd2;
+    --bk-time-bg: rgba(245, 184, 0, 0.12);
+    --bk-time-border: rgba(245, 184, 0, 0.32);
+    --bk-time-text: #f5cf5c;
+    --bk-date-bg: rgba(111, 163, 216, 0.12);
+    --bk-date-border: rgba(111, 163, 216, 0.32);
+    --bk-date-text: #a9c8ec;
+    --bk-method-bg: rgba(111, 163, 216, 0.15);
+    --bk-method-text: #a9c8ec;
+    --bk-link-bg: rgba(0, 0, 0, 0.25);
+    --bk-link-border: rgba(245, 184, 0, 0.35);
+    --bk-link-text: #e8c76a;
+    --bk-meta-strong: #e8ebe9;
+    --bk-meta: #a3aaa6;
+    --bk-note-bg: rgba(111, 194, 182, 0.06);
+    --bk-note-border: rgba(111, 194, 182, 0.22);
+    --bk-note-text: #a9b3ae;
+    --bk-note-strong: #d6e2de;
+    --bk-tabs-bg: #1f1f1f;
+    --bk-tab-active: #f5b800;
+    --bk-rec-bg: rgba(111, 194, 182, 0.06);
+    --bk-rec-border: rgba(111, 194, 182, 0.3);
+    --bk-rec-text: #d9e6e1;
+    --bk-rec-sub: #9fb0a8;
+    --bk-panel-row: #1d1f1e;
+    --bk-chip-bg: #262a28;
+    --bk-chip-text: #b5c4bc;
+    --bk-chip-border: #343a37;
+    --bk-wheel-on: #2f7f76;
+    --bk-legend: #93a39a;
+    --bk-dot-assigned: #3fa79f;
+    --bk-dot-exception: #d99b1c;
+    --bk-dot-pending: #2b3a42;
+    --bk-dot-pending-border: #7fa2b6;
+    --bk-dot-fpw: #9a7fd0;
+    --bk-dot-travel: #80a9c6;
+    --bk-dot-wait: #8fa597;
+    --bk-dot-rest: #78a386;
+    --bk-grid-border: #2c3330;
+    --bk-grid-head: #1d1f1e;
+    --bk-grid-off: #1b1c1b;
+    --bk-grid-line: #262a28;
+    --bk-lane-count: #8fd3c8;
+    --bk-job-bg: rgba(111, 194, 182, 0.12);
+    --bk-job-border: rgba(111, 194, 182, 0.4);
+    --bk-job-edge: #6fc2b6;
+    --bk-job-time: #8fd3c8;
+    --bk-cal-pend-bg: rgba(245, 184, 0, 0.1);
+    --bk-cal-pend-border: #c99a1c;
+    --bk-cal-pend-edge: #e0a800;
+    --bk-cal-pend-text: #f2d27a;
+    --bk-travel-bg: rgba(255, 255, 255, 0.025);
+    --bk-travel-border: #2e3431;
+    --bk-edge-drive: #6f9ab6;
+    --bk-edge-wait: #c5a45e;
+    --bk-edge-home: #78a386;
   }
 
   [data-theme='light'] {
+    color-scheme: light;
     --color-background: #f5f5f4;
     --color-surface: #ffffff;
     --color-card: #ffffff;
@@ -39,7 +150,134 @@
     --color-border-hover: #cfcfc9;
     --color-text-primary: #0a0a0a;
     --color-text-secondary: #525252;
-    --color-text-muted: #8a8a8a;
+    --color-text-muted: #6e6e6e;
+    --color-subtle: #efeee9;
+    --subtle-rgb: 239 238 233;
+
+    --chart-1: 16 60 59;
+    --chart-2: 245 184 0;
+    --chart-3: 76 140 134;
+    --chart-4: 156 195 190;
+    --chart-5: 217 142 58;
+    --chart-6: 201 206 201;
+    --chart-7: 53 111 168;
+    --chart-positive: 31 138 76;
+    --brand-teal-soft: 16 60 59;
+
+    --bk-card-border: #dde4e0;
+    --bk-label: #71716c;
+    --bk-faint: #8a8a84;
+    --bk-field-border: #dadad5;
+    --bk-seg-text: #42423f;
+    --bk-seg-sub: #99958a;
+    --bk-ink: #171717;
+    --bk-ink-text: #ffffff;
+    --bk-ink-sub: #d8d8d4;
+    --bk-teal: #0e595a;
+    --bk-teal-text: #ffffff;
+    --bk-teal-ink: #0e595a;
+    --bk-gold: #ffbf00;
+    --bk-gold-border: #e9ae00;
+    --bk-eyebrow: #a87800;
+    --bk-rule: #efefeb;
+    --bk-logic-bg: #f4f8f6;
+    --bk-logic-border: #cbd8d2;
+    --bk-logic-text: #275844;
+    --bk-step-bg: #eff2f0;
+    --bk-step-text: #5e6861;
+    --bk-step-label: #707771;
+    --bk-arrow: #c0c5c1;
+    --bk-sum-bg: #e8f0ef;
+    --bk-sum-border: #cbdad8;
+    --bk-sum-label: #666c68;
+    --bk-sum-value: #092d2c;
+    --bk-pend-bg: #fff8e5;
+    --bk-pend-border: #d9b64a;
+    --bk-pend-edge: #c18a00;
+    --bk-pend-badge-bg: #f4d77c;
+    --bk-pend-badge-text: #6c5200;
+    --bk-pend-badge-border: #d4af3a;
+    --bk-loc-bg: #e7f3ef;
+    --bk-loc-border: #c7ddd5;
+    --bk-loc-text: #124f45;
+    --bk-time-bg: #fff2be;
+    --bk-time-border: #eed984;
+    --bk-time-text: #5a4400;
+    --bk-date-bg: #eaf2fb;
+    --bk-date-border: #ccdcec;
+    --bk-date-text: #2e557c;
+    --bk-method-bg: #eef5ff;
+    --bk-method-text: #35638e;
+    --bk-link-bg: #fffdf6;
+    --bk-link-border: #e5ce83;
+    --bk-link-text: #6e5a1d;
+    --bk-meta-strong: #1f2421;
+    --bk-meta: #666c68;
+    --bk-note-bg: #f4faf8;
+    --bk-note-border: #dde8e4;
+    --bk-note-text: #5d6662;
+    --bk-note-strong: #344743;
+    --bk-tabs-bg: #f3f3f0;
+    --bk-tab-active: #c58c00;
+    --bk-rec-bg: #f6faf7;
+    --bk-rec-border: #bdd2c3;
+    --bk-rec-text: #33433b;
+    --bk-rec-sub: #6f7b74;
+    --bk-panel-row: #fafcfb;
+    --bk-chip-bg: #eef3f0;
+    --bk-chip-text: #52685d;
+    --bk-chip-border: #dee6e1;
+    --bk-wheel-on: #173633;
+    --bk-legend: #7d8e83;
+    --bk-dot-assigned: #0e6965;
+    --bk-dot-exception: #c78b11;
+    --bk-dot-pending: #dce8ee;
+    --bk-dot-pending-border: #6e8c9d;
+    --bk-dot-fpw: #6e559c;
+    --bk-dot-travel: #80a9c6;
+    --bk-dot-wait: #b6c5bb;
+    --bk-dot-rest: #78a386;
+    --bk-grid-border: #dde3df;
+    --bk-grid-head: #fafbfa;
+    --bk-grid-off: #f6f6f4;
+    --bk-grid-line: #e7ebe9;
+    --bk-lane-count: #0e595a;
+    --bk-job-bg: #dff1ed;
+    --bk-job-border: #86afa4;
+    --bk-job-edge: #0e6965;
+    --bk-job-time: #0e595a;
+    --bk-cal-pend-bg: #fff5d8;
+    --bk-cal-pend-border: #d2a72d;
+    --bk-cal-pend-edge: #c18a00;
+    --bk-cal-pend-text: #5e4a11;
+    --bk-travel-bg: rgba(251, 252, 251, 0.98);
+    --bk-travel-border: #e2e8e4;
+    --bk-edge-drive: #8bb1c9;
+    --bk-edge-wait: #c5a45e;
+    --bk-edge-home: #78a386;
+  }
+
+  /* Light theme: brand gold and the bright status hues are too faint as TEXT on
+     white / cream (1.4–2:1). Darken only the text uses so it reads (≈4.5:1);
+     gold buttons, fills and borders keep the brand colour. The printable
+     report is never themed (and re-points the accent per brand), so it's left
+     alone. */
+  [data-theme='light'] .text-accent:not(.report-doc *) {
+    color: #8a6200;
+  }
+  [data-theme='light'] .text-pass:not(.report-doc *),
+  [data-theme='light'] .text-success:not(.report-doc *) {
+    color: #15803d;
+  }
+  [data-theme='light'] .text-sky-400:not(.report-doc *) {
+    color: #0369a1;
+  }
+  [data-theme='light'] .text-violet-400:not(.report-doc *) {
+    color: #6d28d9;
+  }
+  [data-theme='light'] .text-attention:not(.report-doc *),
+  [data-theme='light'] .text-warning:not(.report-doc *) {
+    color: #b45309;
   }
 
   *,

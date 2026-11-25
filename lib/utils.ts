@@ -53,6 +53,8 @@ export function isPast(iso: string): boolean {
 export function normalizePhoneForWa(phone?: string | null): string {
   let digits = (phone ?? '').replace(/\D/g, '')
   if (digits.startsWith('00')) digits = digits.slice(2)
+  // A local UAE number typed as "050 123 4567" → 971501234567.
+  else if (digits.length === 10 && digits.startsWith('05')) digits = `971${digits.slice(1)}`
   return digits
 }
 

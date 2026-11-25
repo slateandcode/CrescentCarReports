@@ -55,7 +55,7 @@ export function FinalRecommendationForm({
               <button
                 type="button"
                 onClick={() => onPatch({ buyer_recommendation: suggested })}
-                className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:text-accent-hover"
+                className="inline-flex min-h-[36px] items-center gap-1 text-xs font-medium text-accent hover:text-accent-hover"
               >
                 <Sparkles size={12} />
                 Suggested: {RECOMMENDATION_LABEL[suggested]}
@@ -88,11 +88,12 @@ export function FinalRecommendationForm({
       )}
 
       <div>
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-2">
           <p className="label-base !mb-0">Inspector Summary</p>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-x-3">
             <GenerateSummaryButton
               reportId={reportId}
+              current={values.inspector_summary ?? ''}
               onFlush={onFlush}
               onGenerated={(text) => onPatch({ inspector_summary: text })}
             />
@@ -115,7 +116,7 @@ export function FinalRecommendationForm({
 
       {flags.negotiationNotesEnabled && (
         <div>
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-x-2">
             <p className="label-base !mb-0">
               Price negotiation notes
               <span className="font-normal normal-case text-text-muted"> (Premium)</span>

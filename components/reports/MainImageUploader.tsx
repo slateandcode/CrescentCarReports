@@ -3,10 +3,11 @@
 import { useRef, useState } from 'react'
 import Image from 'next/image'
 import { Camera, ImageOff, Loader2, RefreshCw, RotateCw, Trash2 } from 'lucide-react'
-import { uploadPhoto, deletePhoto, pathFromPublicUrl } from '@/lib/photo-client'
+import { uploadPhoto, pathFromPublicUrl } from '@/lib/photo-client'
 import { IS_DEMO } from '@/lib/env'
 import type { PhotoRef } from '@/lib/report-types'
 import { PhotoAdjuster } from './PhotoAdjuster'
+import { useRetirePhoto } from './photo-cleanup'
 
 /** Large main vehicle photo (camera or gallery), with preview, change & remove. */
 export function MainImageUploader({
@@ -27,6 +28,7 @@ export function MainImageUploader({
   // Last UPLOADED ref, kept only to clean up the old storage file on replace /
   // remove. Read/written exclusively in event handlers, never during render.
   const lastRef = useRef<PhotoRef | null>(null)
+  const retirePhoto = useRetirePhoto()
 
   /** PhotoRef for the current image, rebuilt from the saved URL (path parsed out
    *  of the public storage URL). Pure — safe to call during render. */
@@ -42,14 +44,15 @@ export function MainImageUploader({
     setError(null)
     try {
       const ref = await uploadPhoto(file, { reportId, sectionId: 'main' })
-      // Clean up the previous main image's storage file. lastRef only holds
+      // Retire the previous main image's storage file. lastRef only holds
       // in-session uploads, so for a photo loaded from a saved report it's null —
       // fall back to a ref derived from the saved URL so the orphan is still
-      // removed. Best-effort: deletePhoto swallows its own failures.
+      // cleaned up. Retired, not deleted: the saved report points at it until the
+      // next save lands, and the editor deletes it only once one without it does.
       const prev = lastRef.current ?? currentRef()
-      if (prev) await deletePhoto(prev)
       lastRef.current = ref
       onChange(ref.url)
+      if (prev) retirePhoto(prev)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Upload failed.')
     } finally {
@@ -58,13 +61,14 @@ export function MainImageUploader({
     }
   }
 
-  async function remove() {
+  function remove() {
     // As in handleFile: prefer the in-session ref, else derive one from the saved
-    // URL so a pre-existing main photo's storage file is cleaned up too.
+    // URL so a pre-existing main photo's storage file is cleaned up too — after
+    // the save that drops it succeeds, never before.
     const target = lastRef.current ?? currentRef()
-    if (target) await deletePhoto(target)
     lastRef.current = null
     onChange(null)
+    if (target) retirePhoto(target)
   }
 
   return (
@@ -126,7 +130,7 @@ export function MainImageUploader({
           }}
           onRemove={() => {
             setAdjustTarget(null)
-            void remove()
+            remove()
           }}
           onClose={() => setAdjustTarget(null)}
         />

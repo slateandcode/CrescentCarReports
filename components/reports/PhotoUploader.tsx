@@ -3,11 +3,12 @@
 import { useRef, useState } from 'react'
 import Image from 'next/image'
 import { Camera, X, Loader2 } from 'lucide-react'
-import { uploadPhoto, deletePhoto, type UploadTarget } from '@/lib/photo-client'
+import { uploadPhoto, type UploadTarget } from '@/lib/photo-client'
 import { IS_DEMO } from '@/lib/env'
 import type { PhotoRef } from '@/lib/report-types'
 import { cn } from '@/lib/utils'
 import { PhotoAdjuster } from './PhotoAdjuster'
+import { useRetirePhoto } from './photo-cleanup'
 
 interface Props {
   reportId: string
@@ -42,6 +43,10 @@ export function PhotoUploader({
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [adjustingId, setAdjustingId] = useState<string | null>(null)
+  // The tile showing its inline "Remove? Yes / No" — a stray tap on the corner X
+  // (easy with gloves, in the sun, on a 375px phone) must not drop evidence.
+  const [confirmId, setConfirmId] = useState<string | null>(null)
+  const retirePhoto = useRetirePhoto()
   // Always read the live copy from props so adjuster edits show immediately.
   const adjusting = adjustingId ? photos.find((p) => p.id === adjustingId) : undefined
 
@@ -91,16 +96,14 @@ export function PhotoUploader({
     }
   }
 
-  async function remove(photo: PhotoRef) {
+  // Take the photo off the report, but leave its file in Storage: the saved
+  // report still references it until the editor's next save lands. The editor
+  // deletes the file only after a save without it succeeds (photo-cleanup.ts).
+  function remove(photo: PhotoRef) {
     setError(null)
+    setConfirmId(null)
     onRemove(photo)
-    const ok = await deletePhoto(photo)
-    if (!ok) {
-      // Storage delete failed — re-add so the photo (and a retry handle)
-      // reappears instead of silently orphaning a private PII file.
-      onAdd([photo])
-      setError("Couldn't remove that photo — please try again.")
-    }
+    retirePhoto(photo)
   }
 
   return (
@@ -126,14 +129,43 @@ export function PhotoUploader({
               aria-label="Adjust photo"
               title="Adjust photo"
             />
+            {/* 36px tap target around the compact 28px badge. Opens a confirm
+                step rather than removing on the first tap. */}
             <button
               type="button"
-              onClick={() => remove(p)}
-              className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full bg-black/70 text-white opacity-90 transition-opacity hover:bg-fail"
+              onClick={() => setConfirmId(p.id)}
+              className="group/rm absolute right-0 top-0 flex h-9 w-9 items-center justify-center"
               aria-label="Remove photo"
             >
-              <X size={15} />
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-black/70 text-white opacity-90 transition-colors group-hover/rm:bg-fail">
+                <X size={15} />
+              </span>
             </button>
+            {confirmId === p.id && (
+              <div
+                role="group"
+                aria-label="Remove this photo?"
+                className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/80 p-0.5"
+              >
+                <span className="text-[11px] font-semibold text-white">Remove?</span>
+                <div className="flex w-full gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => remove(p)}
+                    className="h-9 flex-1 rounded-[6px] bg-fail text-xs font-semibold text-white"
+                  >
+                    Yes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmId(null)}
+                    className="h-9 flex-1 rounded-[6px] bg-white/15 text-xs font-semibold text-white"
+                  >
+                    No
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         ))}
 
@@ -173,7 +205,7 @@ export function PhotoUploader({
           onChange={(next) => onUpdate?.(next)}
           onRemove={() => {
             setAdjustingId(null)
-            void remove(adjusting)
+            remove(adjusting)
           }}
           onClose={() => setAdjustingId(null)}
         />

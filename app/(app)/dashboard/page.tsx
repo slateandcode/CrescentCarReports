@@ -1,114 +1,62 @@
-import Link from 'next/link'
-import { Plus, FileText, CalendarDays, ArrowRight } from 'lucide-react'
-import { requireUser } from '@/lib/auth'
-import { getDashboardStats, getRecentReports } from '@/lib/data'
-import { getBookingStats, getUpcomingBookings, type BookingStats } from '@/lib/bookings-data'
-import { DashboardStats } from '@/components/dashboard/DashboardStats'
-import { BookingStatsCards } from '@/components/bookings/BookingStatsCards'
-import { UpcomingBookings } from '@/components/bookings/UpcomingBookings'
-import { ReportCard } from '@/components/reports/ReportCard'
-import type { BookingWithInspector } from '@/lib/booking-types'
+import { isCeo, requireUser } from '@/lib/auth'
+import { IS_DEMO } from '@/lib/env'
+import { getFirstActivityMonth, getHomeOverview, loadPeriod, parsePeriod, withLifetimeMoney } from '@/lib/overview'
+import { getCeoTasks } from '@/lib/tasks-db'
+import { getHomeMoney, withHomeMoney } from '@/lib/pnl'
+import { getMyDay } from '@/lib/my-day'
+import { OwnerHome } from '@/components/home/OwnerHome'
+import { InspectorToday } from '@/components/today/InspectorToday'
 
 export const metadata = { title: 'Dashboard' }
 export const dynamic = 'force-dynamic'
 
-export default async function DashboardPage() {
-  const { profile } = await requireUser()
-  const isAdmin = profile.role === 'admin'
-  const [stats, recent, bookingStats, upcoming] = await Promise.all([
-    getDashboardStats(),
-    getRecentReports(6),
-    isAdmin ? getBookingStats() : Promise.resolve<BookingStats | null>(null),
-    isAdmin ? getUpcomingBookings(5) : Promise.resolve<BookingWithInspector[]>([]),
-  ])
-  const firstName = profile.full_name.split(' ')[0]
+/** The demo inspector previewed with ?as=inspector (Khalid in every demo store). */
+const DEMO_INSPECTOR = { id: 'demo-k', name: 'Khalid Rahman' }
 
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | undefined>>
+}) {
+  const [session, sp] = await Promise.all([requireUser(), searchParams])
+  const { id, profile } = session
+  // Preview mode only: ?as=inspector shows an inspector's Today (the demo session is the CEO).
+  const previewing = IS_DEMO && isCeo(session) && sp.as === 'inspector'
+
+  // The CEO gets the business overview; everyone who inspects (the manager
+  // included) gets "Today".
+  if (isCeo(session) && !previewing) {
+    const firstName = profile.full_name.split(' ')[0]
+    // The period floor, the overview and its money (P&L rules) all load in parallel.
+    // With no period in the URL the CEO's Home opens on the Year (v456); every other page keeps Month.
+    // The lifetime-value tiles always read all time, whatever the period (all time reuses the period's money).
+    const [[period, data], tasks] = await Promise.all([
+      loadPeriod(
+        sp,
+        getFirstActivityMonth(),
+        (p) =>
+          Promise.all([getHomeOverview(p), getHomeMoney(p), p.kind === 'all' ? null : getHomeMoney(parsePeriod({ period: 'all' }))]).then(([home, money, life]) => {
+            const all = life ?? money
+            return withLifetimeMoney(withHomeMoney(home, money), { revenue: all.current?.revenue ?? null, netProfit: all.current?.netProfit ?? null, pricedJobs: all.pricedJobs })
+          }),
+        { defaultKind: 'year' },
+      ),
+      getCeoTasks(),
+    ])
+    // loadPeriod may hand back data loaded on its unclamped guess (floor 1970-01) — the
+    // range the stepper and picker use must be the real one, from the first activity month.
+    return <OwnerHome firstName={firstName} data={{ ...data, period }} tasks={tasks} />
+  }
+
+  const person = previewing ? DEMO_INSPECTOR : { id, name: profile.full_name }
+  // The manager (Khalid) follows up with customers on his own holds.
+  const data = await getMyDay(person.id, { isManager: previewing || session.access === 'manager' })
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-sm text-text-secondary">Welcome back,</p>
-          <h1 className="text-display-sm text-text-primary">{firstName}</h1>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {isAdmin && (
-            <Link href="/bookings" className="btn-secondary">
-              <CalendarDays size={18} />
-              <span className="hidden sm:inline">Bookings</span>
-            </Link>
-          )}
-          <Link href="/reports" className="btn-secondary">
-            <FileText size={18} />
-            <span className="hidden sm:inline">View Reports</span>
-          </Link>
-          <Link href="/reports/new" className="btn-primary">
-            <Plus size={18} />
-            <span className="hidden sm:inline">New Report</span>
-          </Link>
-        </div>
-      </div>
-
-      <DashboardStats stats={stats} />
-
-      {isAdmin && bookingStats && (
-        <section>
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-lg font-semibold text-text-primary">Bookings</h2>
-            <Link
-              href="/bookings"
-              className="inline-flex items-center gap-1 text-sm font-medium text-accent hover:text-accent-hover"
-            >
-              View all <ArrowRight size={15} />
-            </Link>
-          </div>
-          <BookingStatsCards stats={bookingStats} />
-          <div className="mt-3">
-            <UpcomingBookings bookings={upcoming} />
-          </div>
-        </section>
-      )}
-
-      <section>
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-text-primary">Recent reports</h2>
-          {recent.length > 0 && (
-            <Link
-              href="/reports"
-              className="inline-flex items-center gap-1 text-sm font-medium text-accent hover:text-accent-hover"
-            >
-              View all <ArrowRight size={15} />
-            </Link>
-          )}
-        </div>
-
-        {recent.length === 0 ? (
-          <EmptyState />
-        ) : (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {recent.map((r) => (
-              <ReportCard key={r.id} report={r} />
-            ))}
-          </div>
-        )}
-      </section>
-    </div>
-  )
-}
-
-function EmptyState() {
-  return (
-    <div className="card-base flex flex-col items-center justify-center px-6 py-14 text-center">
-      <div className="flex h-14 w-14 items-center justify-center rounded-full bg-accent-muted text-accent">
-        <FileText size={26} />
-      </div>
-      <h3 className="mt-4 text-lg font-semibold text-text-primary">No reports yet</h3>
-      <p className="mt-1 max-w-xs text-sm text-text-secondary">
-        Create your first inspection report to get started.
-      </p>
-      <Link href="/reports/new" className="btn-primary mt-5">
-        <Plus size={18} />
-        New Report
-      </Link>
-    </div>
+    <InspectorToday
+      firstName={person.name.split(' ')[0]}
+      holder={person.name}
+      data={data}
+      jobsHref={previewing ? '/my-jobs?as=inspector' : '/my-jobs'}
+    />
   )
 }

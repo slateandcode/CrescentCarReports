@@ -31,7 +31,7 @@ export function MemberActions({
   function run(next: 'active' | 'suspended') {
     setError(null)
     startTransition(async () => {
-      const res = await setMemberStatus(memberId, next)
+      const res = await setMemberStatus(memberId, next).catch(() => ({ ok: false as const, error: 'Could not reach the server. Try again.' }))
       if (!res.ok) {
         setError(res.error || 'Could not update this member.')
         return

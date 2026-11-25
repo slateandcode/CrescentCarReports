@@ -19,8 +19,9 @@ export interface InviteResult {
 export async function createInvite(formData: FormData): Promise<InviteResult> {
   if (IS_DEMO) return { ok: false, error: 'Preview mode — connect Supabase to create invites.' }
   const session = await getSessionUser()
-  if (!session || session.profile.role !== 'admin') {
-    return { ok: false, error: 'Only admins can create invites.' }
+  // Team access is the CEO's (v456 roles) — the manager runs the console, not the team.
+  if (!session || session.access !== 'ceo') {
+    return { ok: false, error: 'Only the CEO can create invites.' }
   }
   if (!isServiceConfigured()) {
     return { ok: false, error: 'Server is not configured for invites.' }
@@ -72,8 +73,8 @@ export async function setMemberStatus(
 ): Promise<{ ok: boolean; error?: string }> {
   if (IS_DEMO) return { ok: false, error: 'Preview mode — connect Supabase to manage members.' }
   const session = await getSessionUser()
-  if (!session || session.profile.role !== 'admin') {
-    return { ok: false, error: 'Only admins can manage team members.' }
+  if (!session || session.access !== 'ceo') {
+    return { ok: false, error: 'Only the CEO can manage team access.' }
   }
   if (memberId === session.id) {
     return { ok: false, error: "You can't change your own access." }

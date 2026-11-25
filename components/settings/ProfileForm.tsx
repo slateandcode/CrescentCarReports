@@ -16,14 +16,20 @@ export function ProfileForm({ profile }: { profile: InspectorProfile }) {
     setLoading(true)
     setError(null)
     setSaved(false)
-    const result = await updateMyProfile(new FormData(e.currentTarget))
-    setLoading(false)
-    if (!result.ok) {
-      setError(result.error || 'Could not save.')
-      return
+    // try/finally: a dropped connection rejects the action — the button must not spin forever.
+    try {
+      const result = await updateMyProfile(new FormData(e.currentTarget))
+      if (!result.ok) {
+        setError(result.error || 'Could not save.')
+        return
+      }
+      setSaved(true)
+      setTimeout(() => setSaved(false), 2500)
+    } catch {
+      setError('Could not reach the server. Try again.')
+    } finally {
+      setLoading(false)
     }
-    setSaved(true)
-    setTimeout(() => setSaved(false), 2500)
   }
 
   return (

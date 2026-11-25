@@ -5,6 +5,7 @@
 
 # next.js
 /.next/
+/.next-demo/
 /out/
 
 # production
@@ -46,3 +47,6 @@ next-env.d.ts
 .netlify/
 .claude/
 /scratch/
+.next-prod
+
+/.next-staging/

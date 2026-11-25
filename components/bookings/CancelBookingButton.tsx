@@ -68,7 +68,7 @@ export function CancelBookingButton({
   function confirm() {
     setError(null)
     startTransition(async () => {
-      const res = await updateBookingStatus(bookingId, 'cancelled')
+      const res = await updateBookingStatus(bookingId, 'cancelled').catch(() => ({ ok: false as const, error: 'Could not reach the server. Check your connection and try again.' }))
       if (!res.ok) {
         setError(res.error || 'Could not cancel the booking.')
         return

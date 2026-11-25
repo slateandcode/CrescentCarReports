@@ -26,7 +26,7 @@ export function InspectorAssign({
     setError(null)
     setSaved(false)
     startTransition(async () => {
-      const res = await assignBookingInspector(bookingId, value || null)
+      const res = await assignBookingInspector(bookingId, value || null).catch(() => ({ ok: false as const, error: 'Could not reach the server. Check your connection and try again.' }))
       if (!res.ok) {
         setError(res.error || 'Could not assign inspector.')
         // The select is uncontrolled — reset it to the persisted value so it

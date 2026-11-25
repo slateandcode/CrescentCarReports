@@ -36,7 +36,7 @@ export type AnyRecommendation = BuyerRecommendation | LegacyRecommendation
 /** Paint condition recorded per exterior panel (brief section B). */
 export type PaintCondition = 'original' | 'cosmetic' | 'repainted' | 'faded'
 
-export type Role = 'admin' | 'inspector'
+export type Role = 'admin' | 'inspector' | 'developer'
 
 export interface PhotoRef {
   id: string
@@ -116,6 +116,15 @@ export interface InspectorProfile {
   last_activity_at: string | null
   created_at: string
   updated_at: string
+  // ── Migration 031 (optional until it's applied) ──
+  /** An inspector who also runs the admin console (Khalid): see lib/auth.ts. */
+  is_manager?: boolean
+  /** Home base: where the inspector's day starts and ends (dispatch + travel). */
+  home_label?: string | null
+  home_lat?: number | null
+  home_lng?: number | null
+  /** Weekly day off, 0 = Sunday … 6 = Saturday (migration 024). */
+  day_off?: number | null
 }
 
 export interface InspectionReport {
@@ -166,7 +175,15 @@ export interface InspectionReport {
   created_at: string
   updated_at: string
   completed_at: string | null
+
+  // ── Migration 037 (training sessions; optional until applied) ──
+  /** 'customer' = the report the customer gets; 'training' = a trainee's shadow report (D7). */
+  report_role?: ReportRole | null
+  /** The training session this report belongs to (either side of the pair). */
+  training_session_id?: string | null
 }
+
+export type ReportRole = 'customer' | 'training'
 
 /** Report joined with its inspector (list/dashboard views). */
 export interface ReportWithInspector extends InspectionReport {

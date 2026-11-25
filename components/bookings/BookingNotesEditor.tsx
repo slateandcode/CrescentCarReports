@@ -18,13 +18,14 @@ export function BookingNotesEditor({
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
-  const dirty = value !== initial
+  // The server saves the notes trimmed — compare the same way, or a saved note stays "unsaved".
+  const dirty = value.trim() !== initial.trim()
 
   function save() {
     setError(null)
     setSaved(false)
     startTransition(async () => {
-      const res = await saveBookingAdminNotes(bookingId, value)
+      const res = await saveBookingAdminNotes(bookingId, value).catch(() => ({ ok: false as const, error: 'Could not reach the server. Check your connection and try again.' }))
       if (!res.ok) {
         setError(res.error || 'Could not save notes.')
         return

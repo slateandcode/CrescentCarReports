@@ -110,8 +110,9 @@ function processInWorker(blob: Blob, degrees = 0): Promise<Blob | null> {
  * but is a fraction of the bytes — so uploads are quicker and the preview/PDF
  * have far less to re-fetch. Always falls back to the original file on any failure
  * (unsupported codec, no canvas, bigger result), so it can never break upload.
+ * Exported for other photo uploads — same settings.
  */
-async function compressImage(file: File): Promise<File> {
+export async function compressImage(file: File): Promise<File> {
   const name = file.name.toLowerCase()
   const isHeicLike =
     file.type === 'image/heic' || file.type === 'image/heif' || /\.(heic|heif)$/.test(name)
@@ -187,6 +188,30 @@ export interface UploadTarget {
  * so pre-check client-side and fail with a message the inspector can act on.
  */
 const BUCKET_MAX_BYTES = 10 * 1024 * 1024
+
+/**
+ * Bound a network step. On a flaky mobile connection a stalled request (or an
+ * auth-token refresh that stalls after the camera app backgrounded the tab) never
+ * settles, which left the uploader spinning on "0/2" forever with its button
+ * disabled. Rejecting frees the UI so the inspector can simply tap to retry.
+ * storage-js `upload` takes no abort signal, so the request itself isn't
+ * cancelled — a late success only leaves an unreferenced file; a retry uses a
+ * fresh path, so nothing collides.
+ */
+function withTimeout<T>(p: PromiseLike<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return Promise.race([
+    Promise.resolve(p),
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms)
+    }),
+  ]).finally(() => clearTimeout(timer))
+}
+
+/** Upload budget: a minute of headroom plus time for the bytes at a slow-3G
+ *  ~50 KB/s, so a large (compression-failed) original isn't cut off early. */
+const uploadTimeoutMs = (bytes: number) => 60_000 + bytes / 50
+const TIMEOUT_MESSAGE = 'Photo upload timed out — check your signal and try again.'
 
 /**
  * Identify an image's real type from its magic bytes. Used when the browser
@@ -267,18 +292,22 @@ export async function uploadPhoto(file: File, target: UploadTarget): Promise<Pho
       : 'general'
   const path = `${target.reportId}/${folder}/${uuid()}.${extOf(upload)}`
 
-  const { error: uploadErr } = await supabase.storage
-    .from(PHOTO_BUCKET)
-    .upload(path, upload, { contentType: uploadType, upsert: false })
+  const { error: uploadErr } = await withTimeout(
+    supabase.storage.from(PHOTO_BUCKET).upload(path, upload, { contentType: uploadType, upsert: false }),
+    uploadTimeoutMs(upload.size),
+    TIMEOUT_MESSAGE,
+  )
   if (uploadErr) throw new Error(uploadErr.message)
 
   // Bucket is PRIVATE (migration 013): mint a signed URL so the editor can show
   // the photo immediately. The durable `path` (below) is what rendering re-signs
   // from — this URL is only good until the TTL lapses. Throw on failure so the
   // inspector sees that the upload didn't fully succeed.
-  const { data: signed, error: signErr } = await supabase.storage
-    .from(PHOTO_BUCKET)
-    .createSignedUrl(path, SIGNED_URL_TTL_SECONDS)
+  const { data: signed, error: signErr } = await withTimeout(
+    supabase.storage.from(PHOTO_BUCKET).createSignedUrl(path, SIGNED_URL_TTL_SECONDS),
+    20_000,
+    TIMEOUT_MESSAGE,
+  )
   if (signErr || !signed?.signedUrl) {
     throw new Error(signErr?.message || 'Could not sign the uploaded photo URL.')
   }
@@ -286,19 +315,26 @@ export async function uploadPhoto(file: File, target: UploadTarget): Promise<Pho
 
   // Best-effort metadata row (the canonical copy lives in the report JSON). The
   // stored url is non-canonical — rendering always re-signs from `path` — so a
-  // soon-to-expire signed URL here is fine.
-  const { data: row } = await supabase
-    .from('report_photos')
-    .insert({
-      report_id: target.reportId,
-      section_id: target.sectionId ?? null,
-      item_id: target.itemId ?? null,
-      url,
-      path,
-      caption: target.caption ?? null,
-    })
-    .select('id')
-    .maybeSingle()
+  // soon-to-expire signed URL here is fine. Bounded and non-fatal: the photo is
+  // already stored, so a stalled insert must not hold the spinner or fail it.
+  const row = await withTimeout(
+    supabase
+      .from('report_photos')
+      .insert({
+        report_id: target.reportId,
+        section_id: target.sectionId ?? null,
+        item_id: target.itemId ?? null,
+        url,
+        path,
+        caption: target.caption ?? null,
+      })
+      .select('id')
+      .maybeSingle(),
+    15_000,
+    TIMEOUT_MESSAGE,
+  )
+    .then((r) => r.data)
+    .catch(() => null)
 
   return {
     id: row?.id ?? uuid(),
@@ -326,8 +362,15 @@ export const pathFromPublicUrl = pathFromStorageUrl
  * PhotoRef keeps its id (callers replace by id); url + path change.
  *
  * Note: report_photos has no UPDATE RLS policy, so the metadata row is swapped
- * (insert new + delete old) rather than updated — both best-effort, since the
- * canonical copy lives in the report JSON.
+ * (insert new here + delete old later) rather than updated — both best-effort,
+ * since the canonical copy lives in the report JSON.
+ *
+ * The OLD file (and its metadata row) is deliberately NOT deleted here: the
+ * saved report still points at it until the editor's next save lands, and on
+ * flaky mobile data that save can fail, conflict or never run (tab discarded) —
+ * deleting now left the report referencing a file that no longer exists. The
+ * caller retires the old ref instead (see components/reports/photo-cleanup.ts),
+ * which deletes it only after a save that no longer references it succeeds.
  */
 export async function rotatePhoto(photo: PhotoRef, degrees: 90 | -90 | 180): Promise<PhotoRef> {
   const supabase = createClient()
@@ -382,7 +425,8 @@ export async function rotatePhoto(photo: PhotoRef, degrees: 90 | -90 | 180): Pro
     .createSignedUrl(newPath, SIGNED_URL_TTL_SECONDS)
   const url = signed?.signedUrl ?? photo.url
 
-  // Best-effort metadata swap + old-file cleanup.
+  // Best-effort metadata row for the rotated copy. The old row + file are left
+  // for the caller's deferred cleanup (see the doc comment above).
   try {
     const reportId = photo.path.split('/')[0]
     await supabase.from('report_photos').insert({
@@ -393,8 +437,6 @@ export async function rotatePhoto(photo: PhotoRef, degrees: 90 | -90 | 180): Pro
       path: newPath,
       caption: photo.caption ?? null,
     })
-    await supabase.from('report_photos').delete().eq('path', photo.path)
-    await supabase.storage.from(PHOTO_BUCKET).remove([photo.path])
   } catch {
     // Non-fatal — the JSON reference below is the canonical copy.
   }
@@ -405,7 +447,9 @@ export async function rotatePhoto(photo: PhotoRef, degrees: 90 | -90 | 180): Pro
 /**
  * Remove a photo from Storage + its metadata row. Returns false if the storage
  * delete failed, so a caller can keep the photo visible (and retryable) rather
- * than orphaning a private file. MainImageUploader treats this as best-effort.
+ * than orphaning a private file. The report editor only calls it through its
+ * deferred cleanup queue (components/reports/photo-cleanup.ts) — never while a
+ * saved report may still reference the file.
  */
 export async function deletePhoto(photo: PhotoRef): Promise<boolean> {
   const supabase = createClient()

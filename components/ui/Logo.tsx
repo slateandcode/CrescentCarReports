@@ -36,7 +36,8 @@ export function Logo({
 export function ProductLogo({ className }: { className?: string }) {
   return (
     <div className={cn('flex items-center gap-2.5', className)}>
-      <Logo />
+      {/* logo.png is 1631×964 → 61px wide at h-9; the default 132px box left ~70px of empty bar. */}
+      <Logo className="w-[61px]" />
       <span className="rounded-tag border border-accent/30 bg-accent-muted px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-accent">
         Reports
       </span>

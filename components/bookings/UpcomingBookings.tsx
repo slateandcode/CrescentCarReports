@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { CalendarCheck } from 'lucide-react'
 import { format } from 'date-fns'
-import { SLOTS, type BookingWithInspector } from '@/lib/booking-types'
+import { timeLabel, type BookingWithInspector } from '@/lib/booking-types'
 import { BookingStatusBadge } from './BookingBadges'
 
 /** Compact "next inspections" list for the dashboard. Server-safe. */
@@ -27,7 +27,7 @@ export function UpcomingBookings({ bookings }: { bookings: BookingWithInspector[
             <span className="text-xs font-semibold text-text-primary">
               {format(new Date(`${b.inspection_date}T00:00:00`), 'd MMM')}
             </span>
-            <span className="text-[11px] text-text-muted">{SLOTS[b.slot_time]}</span>
+            <span className="text-[11px] text-text-muted">{timeLabel(b.slot_time)}</span>
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold text-text-primary">

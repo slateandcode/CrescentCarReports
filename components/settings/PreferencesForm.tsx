@@ -38,9 +38,12 @@ export function PreferencesForm() {
   }
 
   return (
-    <div>
-      <p className="label-base">Appearance</p>
-      <div className="grid max-w-xs grid-cols-2 gap-1.5">
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+      <div className="min-w-0">
+        <p className="text-[14px] font-semibold text-text-primary">Appearance</p>
+        <p className="mt-0.5 text-[13px] text-text-secondary">Light is easier to read in bright sunlight. Saved on this device.</p>
+      </div>
+      <div role="group" aria-label="Appearance" className="grid shrink-0 grid-cols-2 gap-0.5 rounded-input bg-subtle p-[3px] sm:w-[220px]">
         {OPTIONS.map(({ value, label, icon: Icon }) => {
           const active = theme === value
           return (
@@ -50,10 +53,8 @@ export function PreferencesForm() {
               onClick={() => apply(value)}
               aria-pressed={active}
               className={cn(
-                'flex min-h-[44px] items-center justify-center gap-2 rounded-input border text-sm font-semibold transition-colors',
-                active
-                  ? 'border-accent bg-accent-muted text-accent'
-                  : 'border-border bg-surface text-text-secondary hover:border-border-hover',
+                'flex min-h-[40px] items-center justify-center gap-2 rounded-[8px] text-sm font-semibold transition-colors',
+                active ? 'bg-card text-text-primary shadow-[0_1px_3px_rgba(13,26,26,0.12)]' : 'text-text-secondary hover:text-text-primary',
               )}
             >
               <Icon size={16} />
@@ -62,9 +63,6 @@ export function PreferencesForm() {
           )
         })}
       </div>
-      <p className="mt-1.5 text-xs text-text-muted">
-        Choose a light or dark interface — handy in bright sunlight. Saved on this device.
-      </p>
     </div>
   )
 }

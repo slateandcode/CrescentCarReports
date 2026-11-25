@@ -6,11 +6,13 @@ import type {
   ChecklistData,
   ChecklistItemState,
 } from './report-types'
-import type { SessionUser } from './auth'
-import { computeCounts, mergeFindings, seedDefaultChecklist } from './report-utils'
+import { sessionForProfile, type SessionUser } from './auth'
+import { computeCounts, mergeFindings, overallScore, recommendationFromScore, scoreBand, seedDefaultChecklist } from './report-utils'
 import { getTemplate } from './report-templates'
 import { PAINT_SECTION_ID } from './issues'
 import { generatePublicId } from './utils'
+import { trainingSessionDemoReports } from './training-demo'
+import { HISTORY_VERSION, historyJobs } from './history-demo'
 
 /**
  * Build a fully-graded checklist for a package: every scored item in every
@@ -40,8 +42,8 @@ function fullChecklist(pkg: PackageType, overrides: ChecklistOverrides = {}): Ch
 
 export const DEMO_PROFILE: InspectorProfile = {
   id: 'demo-inspector',
-  full_name: 'Demo Inspector',
-  email: 'demo@crescentcarchecks.com',
+  full_name: 'Ronit',
+  email: 'ronit@crescentcarchecks.com',
   phone: '+971 50 252 6314',
   role: 'admin',
   status: 'active',
@@ -54,7 +56,37 @@ export const DEMO_SESSION: SessionUser = {
   id: DEMO_PROFILE.id,
   email: DEMO_PROFILE.email,
   profile: DEMO_PROFILE,
+  access: 'ceo',
 }
+
+/**
+ * Preview mode: who you're browsing as (the `demo_as` cookie, set by the role
+ * switcher in the top bar). The team ids match every demo store: Khalid
+ * (demo-k) is the manager, Fahad (demo-f) an inspector, Abdullah (demo-a) the
+ * trainee. Anything else is the CEO view (the original demo admin).
+ */
+export type DemoRole = 'ceo' | 'manager' | 'inspector' | 'trainee'
+
+function demoMember(id: string, full_name: string, extra: Partial<InspectorProfile> = {}): InspectorProfile {
+  return { ...DEMO_PROFILE, id, full_name, email: `${id}@crescentcarchecks.com`, role: 'inspector', is_manager: false, ...extra }
+}
+
+/** The preview team (same ids as every demo store). Abdullah is the trainee via payroll pay_role. */
+export const DEMO_TEAM: InspectorProfile[] = [
+  DEMO_PROFILE,
+  demoMember('demo-k', 'Khalid', { is_manager: true, home_label: 'Ajman', phone: '+971 50 100 2233' }),
+  demoMember('demo-f', 'Fahad', { home_label: 'Ajman', phone: '+971 50 200 7788' }),
+  demoMember('demo-a', 'Abdullah', { home_label: 'Sharjah', phone: '+971 50 300 4411' }),
+]
+
+const DEMO_ROLE_IDS: Record<Exclude<DemoRole, 'ceo'>, string> = { manager: 'demo-k', inspector: 'demo-f', trainee: 'demo-a' }
+
+export function demoSessionFor(as: string | undefined): SessionUser {
+  const id = DEMO_ROLE_IDS[as as Exclude<DemoRole, 'ceo'>]
+  const member = id ? DEMO_TEAM.find((m) => m.id === id) : undefined
+  return member ? sessionForProfile(member.id, member.email, member) : DEMO_SESSION
+}
+
 
 function uuid(): string {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
@@ -145,6 +177,8 @@ function base(pkg: PackageType, ref: string, brand: ReportBrand = 'crescent'): I
     created_at: now,
     updated_at: now,
     completed_at: null,
+    report_role: 'customer',
+    training_session_id: null,
   }
 }
 
@@ -425,11 +459,123 @@ function buildSeed(): Map<string, InspectionReport> {
   )
   map.set(std.id, std)
 
+  // Training sessions (preview): both reports of every demo session, customer
+  // and training (lib/training-demo.ts), so they open and fill the Reports tiles.
+  for (const r of trainingSessionDemoReports()) map.set(r.id, r)
+
+  // The year's completed jobs (lib/history-demo.ts): Home's cars inspected, the
+  // Reports list, Alpha's jobs and Payroll's commission all count these.
+  for (const r of historyReports()) map.set(r.id, r)
+
   return map
 }
 
+// ── History reports ──────────────────────────────────────────────────────────
+
+type Finding = [section: string, item: string, status: 'minor' | 'major', comment: string]
+
+/** Findings an inspector commonly records (items every package has). */
+const WEAR: Finding[] = [
+  ['exterior', 'scratches', 'minor', 'Light scratches on the rear bumper corner. Cosmetic only.'],
+  ['exterior', 'dents', 'minor', 'A small parking dent on the rear-left door. No paint damage.'],
+  ['interior', 'seats', 'minor', 'Light wear on the driver’s seat bolster, consistent with the mileage.'],
+  ['interior', 'ac-cooling', 'minor', 'AC cools, but the vent temperature is slightly high — a regas is recommended.'],
+  ['tyres-brakes', 'tyre-fl', 'minor', 'Front tyres are near the wear limit; budget for a replacement pair.'],
+  ['tyres-brakes', 'brake-pads', 'minor', 'Front brake pads at roughly 40% — due within the next service.'],
+  ['engine-bay', 'oil-leak', 'minor', 'Light, dry oil seepage around the valve cover. No active drip; worth monitoring.'],
+  ['suspension-steering', 'suspension-bushes', 'minor', 'Front lower-arm bushes show early cracking.'],
+  ['electrical-obd', 'battery-health', 'minor', 'Battery health tested slightly low. Functional now; budget for a replacement.'],
+  ['electrical-obd', 'wipers', 'minor', 'Wiper blades are worn and streak the screen.'],
+]
+const FAULTS: Finding[] = [
+  ['engine-bay', 'visible-fluid-leak', 'major', 'An active coolant leak at the water pump. Needs repair before purchase.'],
+  ['underbody-transmission', 'gear-shift-delay', 'major', 'A noticeable delay engaging Drive from cold — the gearbox needs a specialist check.'],
+  ['suspension-steering', 'shock-absorbers', 'major', 'Front shock absorbers are leaking; the car bounces over speed bumps.'],
+  ['electrical-obd', 'check-engine', 'major', 'Check-engine light on with stored misfire codes on cylinder 3.'],
+  ['tyres-brakes', 'brake-discs', 'major', 'Front discs are scored with a deep lip; discs and pads need replacing.'],
+]
+const ACCIDENT: Finding = ['accident-history', 'accident-record', 'major', 'An insurance claim for front-end damage is on record.']
+const REPAINTED = ['front-right-fender', 'bonnet', 'front-bumper', 'front-left-door']
+
+const SUMMARY: Record<'buy' | 'negotiate' | 'avoid', (car: string) => string> = {
+  buy: (car) => `A well-kept ${car} with no structural or mechanical concerns. Only light, age-appropriate wear was noted — a confident buy at the right price.`,
+  negotiate: (car) => `The ${car} is in fair order for its age. The findings below are worth budgeting for and support a lower offer.`,
+  avoid: (car) => `The ${car} shows signs of a significant past repair and mechanical faults. We would not recommend buying it without a full workshop assessment.`,
+}
+
+/** A stable 32-hex public id per report (generatePublicId is random). */
+function stableHex(seed: string): string {
+  let out = ''
+  for (let k = 0; out.length < 32; k++) {
+    let h = 2166136261
+    for (const c of `${seed}:${k}`) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0
+    out += h.toString(16).padStart(8, '0')
+  }
+  return out.slice(0, 32)
+}
+
+/** Every history job as a completed report (only the items that failed are stored: the rest default to Pass). */
+function historyReports(): InspectionReport[] {
+  return historyJobs().map((j) => {
+    const pkg: PackageType = j.pkg
+    const pickN = (list: Finding[], count: number) => Array.from({ length: count }, (_, k) => list[(j.n * 7 + k * 3) % list.length])
+    const findings: Finding[] =
+      j.profile === 'clean'
+        ? []
+        : j.profile === 'wear'
+          ? pickN(WEAR, 1 + (j.n % 3))
+          : j.profile === 'issues'
+            ? [...pickN(WEAR, 2 + (j.n % 2)), FAULTS[j.n % FAULTS.length]]
+            : [ACCIDENT, ...pickN(WEAR, 2), FAULTS[j.n % FAULTS.length], FAULTS[(j.n + 2) % FAULTS.length]]
+    const checklist: ChecklistData = {}
+    for (const [section, item, status, comment] of findings) (checklist[section] ??= {})[item] = { status, comment }
+    if (j.profile === 'avoid' || (j.profile === 'issues' && j.n % 3 === 0)) {
+      checklist[PAINT_SECTION_ID] = Object.fromEntries(REPAINTED.slice(0, j.profile === 'avoid' ? 3 : 1).map((p) => [p, { paint: 'repainted' as const }]))
+    }
+    const score = overallScore(pkg, checklist)
+    const verdict = recommendationFromScore(score) ?? 'negotiate'
+    const car = `${j.car[1]} ${j.car[2]}`
+    const start = new Date(`${j.date}T${j.slot}:00+04:00`).getTime()
+    const done = new Date(start + (pkg === 'premium' ? 105 : 80) * 60_000).toISOString()
+    return {
+      ...base(pkg, j.ref, j.account ?? 'crescent'),
+      id: j.reportId,
+      public_id: stableHex(j.reportId),
+      inspector_id: j.lead,
+      status: 'completed',
+      customer_name: j.customer,
+      customer_phone: j.phone,
+      vehicle_make: j.car[1],
+      vehicle_model: j.car[2],
+      vehicle_year: j.car[0],
+      vin: j.vin,
+      plate_number: j.plate,
+      odometer: `${j.odometer.toLocaleString('en-US')} km`,
+      regional_specs: j.specs,
+      transmission: j.fuel === 'Electric' ? 'Single-speed' : 'Automatic',
+      fuel_type: j.fuel,
+      engine_size: j.engine,
+      exterior_colour: j.colour,
+      inspection_location: `${j.area}, ${j.emirate}`,
+      inspection_date: j.date,
+      inspection_time: j.slot,
+      overall_condition: scoreBand(score),
+      // Standard is the entry-level report: no buy / negotiate / avoid call (as the seeded one above).
+      buyer_recommendation: pkg === 'standard' ? null : verdict,
+      inspector_summary: SUMMARY[verdict](car),
+      price_negotiation_notes: verdict === 'negotiate' ? `Budget around AED ${(800 + (j.n % 6) * 350).toLocaleString('en-US')} for the items noted; use them to negotiate the price.` : null,
+      checklist,
+      counts: computeCounts(pkg, checklist),
+      critical_findings: mergeFindings(pkg, checklist, []),
+      created_at: new Date(start - 10 * 60_000).toISOString(),
+      updated_at: done,
+      completed_at: done,
+    }
+  })
+}
+
 // Persist across hot reloads in dev via globalThis. Bump on seed changes.
-const SEED_VERSION = 'v3-brief-2'
+const SEED_VERSION = `v5-history-${HISTORY_VERSION}`
 const g = globalThis as unknown as { __ccrDemoVersion?: string; __ccrDemo?: Map<string, InspectionReport> }
 function store(): Map<string, InspectionReport> {
   if (!g.__ccrDemo || g.__ccrDemoVersion !== SEED_VERSION) {

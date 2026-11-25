@@ -1,9 +1,13 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
-import { IS_DEMO } from '@/lib/env'
+import { IS_DEMO, IS_PREVIEW_DEPLOY } from '@/lib/env'
+import { PREVIEW_ACCESS_PATH, PREVIEW_COOKIE, previewUnlocked } from '@/lib/preview-gate'
 
-/** Routes that never require a session. */
-const PUBLIC_PREFIXES = ['/login', '/invite', '/forgot-password', '/auth']
+/**
+ * Routes that never require a session. `/api/dispatch` is called server-to-
+ * server by the website's payment webhook and checks its own shared secret.
+ */
+const PUBLIC_PREFIXES = ['/login', '/invite', '/forgot-password', '/auth', '/api/dispatch']
 
 /** Inactivity window — a session idle longer than this is force-logged-out. */
 const INACTIVITY_LIMIT_MS = 14 * 24 * 60 * 60 * 1000 // 14 days
@@ -112,6 +116,13 @@ export async function updateSession(request: NextRequest) {
   // Demo / preview mode: no Supabase, no auth — let every route render.
   if (IS_DEMO) {
     const { pathname } = request.nextUrl
+    // A deployed client preview is password-protected instead (lib/preview-gate.ts).
+    if (IS_PREVIEW_DEPLOY && pathname !== PREVIEW_ACCESS_PATH && !(await previewUnlocked(request.cookies.get(PREVIEW_COOKIE)?.value))) {
+      const url = request.nextUrl.clone()
+      url.pathname = PREVIEW_ACCESS_PATH
+      url.search = `?next=${encodeURIComponent(pathname + request.nextUrl.search)}`
+      return NextResponse.redirect(url)
+    }
     if (pathname === '/' || pathname === '/login') {
       const url = request.nextUrl.clone()
       url.pathname = '/dashboard'

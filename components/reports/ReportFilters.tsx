@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, useTransition } from 'react'
+import { useEffect, useRef, useState, useTransition } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Search, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -15,11 +15,17 @@ const STATUS_TABS = [
 const PACKAGE_TABS = [
   { value: 'all', label: 'All packages' },
   { value: 'standard', label: 'Standard' },
-  { value: 'comprehensive', label: 'Comprehensive' },
   { value: 'premium', label: 'Premium' },
+  // Alpha and Cash & Cars are Premium under the B2B account's brand (report_brand), as the client lists Alpha.
+  { value: 'alpha', label: 'Alpha' },
+  { value: 'cashandcars', label: 'Cash & Cars' },
+  { value: 'comprehensive', label: 'Comprehensive' },
 ] as const
 
+// Client mockup v456: newest inspection first is the default (the URL leaves it out).
 const SORTS = [
+  // Short enough to read whole in a phone's half-width select.
+  { value: 'inspection', label: 'Inspection date' },
   { value: 'updated', label: 'Recently updated' },
   { value: 'newest', label: 'Newest' },
   { value: 'oldest', label: 'Oldest' },
@@ -33,20 +39,45 @@ export function ReportFilters() {
 
   const status = params.get('status') ?? 'all'
   const pkg = params.get('pkg') ?? 'all'
-  const sort = params.get('sort') ?? 'updated'
+  const sort = params.get('sort') ?? 'inspection'
+
+  // The query this control last ASKED for. Each change is a transition, so the
+  // URL (and `params`) only catch up once the server render lands — slow on
+  // mobile data. Building the next query from `params` (or window.location)
+  // therefore dropped a filter tapped within the search debounce: the debounced
+  // update rebuilt from the pre-tap query and replaced it away.
+  const intended = useRef(params.toString())
+  // Queries we've pushed that haven't landed yet, oldest first. A `params` that
+  // isn't one of them is a navigation from elsewhere (back button, a link) and
+  // becomes the new baseline.
+  const inFlight = useRef<string[]>([])
+  useEffect(() => {
+    const now = params.toString()
+    const i = inFlight.current.indexOf(now)
+    if (i === -1) {
+      intended.current = now
+      inFlight.current = []
+    } else {
+      inFlight.current = inFlight.current.slice(i + 1)
+    }
+  }, [params])
 
   function update(next: Record<string, string>) {
-    const sp = new URLSearchParams(params.toString())
+    const sp = new URLSearchParams(intended.current)
     for (const [k, v] of Object.entries(next)) {
-      if (!v || v === 'all' || (k === 'sort' && v === 'updated')) sp.delete(k)
+      if (!v || v === 'all' || (k === 'sort' && v === 'inspection')) sp.delete(k)
       else sp.set(k, v)
     }
-    startTransition(() => router.replace(`/reports?${sp.toString()}`))
+    const qs = sp.toString()
+    if (qs === intended.current) return
+    intended.current = qs
+    inFlight.current.push(qs)
+    startTransition(() => router.replace(`/reports?${qs}`))
   }
 
   // Debounce the search box.
   useEffect(() => {
-    const current = params.get('search') ?? ''
+    const current = new URLSearchParams(intended.current).get('search') ?? ''
     if (search === current) return
     const t = setTimeout(() => update({ search }), 300)
     return () => clearTimeout(t)
@@ -54,19 +85,19 @@ export function ReportFilters() {
   }, [search])
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5">
       <div className="relative">
-        <Search size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted" />
+        <Search size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-secondary" />
         <input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search reference, customer, phone, vehicle, plate, VIN…"
-          className="input-base pl-11 pr-10"
+          placeholder="Search ref, customer, plate…"
+          className="input-base pl-11 pr-11"
         />
         {search && (
           <button
             onClick={() => setSearch('')}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-secondary"
+            className="absolute right-0.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center text-text-secondary hover:text-text-primary"
             aria-label="Clear search"
           >
             <X size={16} />
@@ -74,8 +105,9 @@ export function ReportFilters() {
         )}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex gap-1 overflow-x-auto scrollbar-hide">
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+        {/* Status: one segmented control (same look as the period control above), not a row of boxes. */}
+        <div role="group" aria-label="Status" className="flex min-w-0 gap-0.5 overflow-x-auto rounded-input bg-subtle p-[3px] scrollbar-hide">
           {STATUS_TABS.map((t) => (
             <Chip key={t.value} active={status === t.value} onClick={() => update({ status: t.value })}>
               {t.label}
@@ -83,11 +115,11 @@ export function ReportFilters() {
           ))}
         </div>
 
-        <div className="ml-auto flex items-center gap-2">
+        <div className="flex w-full min-w-0 items-center gap-2 sm:ml-auto sm:w-auto">
           <select
             value={pkg}
             onChange={(e) => update({ pkg: e.target.value })}
-            className="input-base h-10 w-auto min-h-0 py-1.5 text-sm"
+            className="input-base h-11 min-h-0 w-auto min-w-0 flex-1 py-1.5 text-sm sm:flex-none"
             aria-label="Filter by package"
           >
             {PACKAGE_TABS.map((p) => (
@@ -99,7 +131,8 @@ export function ReportFilters() {
           <select
             value={sort}
             onChange={(e) => update({ sort: e.target.value })}
-            className="input-base h-10 w-auto min-h-0 py-1.5 text-sm"
+            // A bigger share of a phone row than the package filter: "Inspection date" is the longer label.
+            className="input-base h-11 min-h-0 w-auto min-w-0 flex-[1.2] py-1.5 text-sm sm:flex-none"
             aria-label="Sort"
           >
             {SORTS.map((s) => (
@@ -125,12 +158,12 @@ function Chip({
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
+      aria-pressed={active}
       className={cn(
-        'whitespace-nowrap rounded-input border px-3 py-2 text-sm font-medium transition-colors',
-        active
-          ? 'border-accent bg-accent-muted text-accent'
-          : 'border-border bg-card text-text-secondary hover:border-border-hover hover:text-text-primary',
+        'min-h-[38px] flex-auto whitespace-nowrap rounded-[8px] px-3.5 text-[13.5px] font-medium transition-colors',
+        active ? 'bg-card font-semibold text-text-primary shadow-[0_1px_3px_rgba(13,26,26,0.12)]' : 'text-text-secondary hover:text-text-primary',
       )}
     >
       {children}

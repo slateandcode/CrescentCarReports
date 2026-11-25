@@ -17,6 +17,10 @@ export const viewport: Viewport = {
   themeColor: '#0A0A0A',
   width: 'device-width',
   initialScale: 1,
+  // Full-bleed when installed to the home screen (black-translucent status bar
+  // below): the shell pads env(safe-area-inset-*) itself — app/(app)/layout.tsx
+  // for the header / sides, the bottom bars for the home indicator.
+  viewportFit: 'cover',
   // Pinch-zoom intentionally left enabled — inspectors need to zoom into VINs,
   // plates and fine print in the field. (Inputs are forced to 16px on mobile in
   // globals.css, so there's no iOS zoom-on-focus to suppress.)
@@ -29,6 +33,14 @@ export const metadata: Metadata = {
   },
   description: 'Inspection report software for Crescent Car Check.',
   robots: { index: false, follow: false },
+  applicationName: APP_NAME,
+  // Add to Home Screen (app/manifest.ts; app/apple-icon.png). No service worker
+  // on purpose — the installed app always loads the live code.
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'Crescent',
+  },
 }
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {

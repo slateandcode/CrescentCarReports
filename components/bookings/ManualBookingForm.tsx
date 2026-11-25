@@ -8,9 +8,9 @@ import { createManualBooking, type ManualBookingInput } from '@/app/(app)/bookin
 import { EMIRATES } from '@/lib/options'
 import { PACKAGE_LIST } from '@/lib/report-templates'
 import {
-  SLOT_TIMES,
-  SLOTS,
+  BOOKABLE_TIMES,
   PAYMENT_STATUS_LABELS,
+  timeLabel,
   TRAVEL_FEE_AED,
   isLongDistance,
   type PaymentStatus,
@@ -73,11 +73,14 @@ const EMPTY: FormState = {
  */
 export function ManualBookingForm({
   inspectors,
+  initialPhone = '',
 }: {
   inspectors: { id: string; full_name: string }[]
+  /** Prefill from Marketing → inquiry "Create booking". */
+  initialPhone?: string
 }) {
   const router = useRouter()
-  const [form, setForm] = useState<FormState>(EMPTY)
+  const [form, setForm] = useState<FormState>({ ...EMPTY, customer_phone: initialPhone })
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
 
@@ -122,7 +125,7 @@ export function ManualBookingForm({
     }
 
     startTransition(async () => {
-      const res = await createManualBooking(input)
+      const res = await createManualBooking(input).catch(() => ({ ok: false as const, id: undefined, error: 'Could not reach the server. Check your connection and try again.' }))
       if (!res.ok || !res.id) {
         setError(res.error || 'Could not create the booking.')
         return
@@ -133,188 +136,176 @@ export function ManualBookingForm({
 
   return (
     <form onSubmit={submit} className="space-y-5">
-      {/* Customer */}
-      <section className="card-base space-y-4 p-5">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-text-secondary">Customer</h2>
-        <div className="grid gap-4 sm:grid-cols-2">
+      {/* One panel; each section's title sits in a left column on wide screens, above its fields on a phone. */}
+      <div className="divide-y divide-border overflow-hidden rounded-card-lg border border-border bg-card">
+        <FormSection title="Customer" sub="Who to contact about the inspection">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <TextField
+              label="Full name"
+              value={form.customer_name}
+              onChange={(e) => set({ customer_name: e.target.value })}
+            />
+            <TextField
+              label="Phone / WhatsApp"
+              value={form.customer_phone}
+              onChange={(e) => set({ customer_phone: e.target.value })}
+            />
+          </div>
           <TextField
-            label="Full name"
-            value={form.customer_name}
-            onChange={(e) => set({ customer_name: e.target.value })}
-          />
-          <TextField
-            label="Phone / WhatsApp"
-            value={form.customer_phone}
-            onChange={(e) => set({ customer_phone: e.target.value })}
-          />
-        </div>
-        <TextField
-          label="Email"
-          optional
-          type="email"
-          value={form.customer_email}
-          onChange={(e) => set({ customer_email: e.target.value })}
-        />
-      </section>
-
-      {/* Vehicle */}
-      <section className="card-base space-y-4 p-5">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-text-secondary">Vehicle</h2>
-        <div className="grid gap-4 sm:grid-cols-3">
-          <TextField label="Make" value={form.car_make} onChange={(e) => set({ car_make: e.target.value })} />
-          <TextField label="Model" value={form.car_model} onChange={(e) => set({ car_model: e.target.value })} />
-          <TextField label="Year" value={form.car_year} onChange={(e) => set({ car_year: e.target.value })} />
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <TextField label="VIN / chassis" optional value={form.vin} onChange={(e) => set({ vin: e.target.value })} />
-          <TextField
-            label="Plate number"
+            label="Email"
             optional
-            value={form.plate_number}
-            onChange={(e) => set({ plate_number: e.target.value })}
+            type="email"
+            value={form.customer_email}
+            onChange={(e) => set({ customer_email: e.target.value })}
           />
-        </div>
-      </section>
+        </FormSection>
 
-      {/* Location */}
-      <section className="card-base space-y-4 p-5">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-text-secondary">Location</h2>
-          {longDistance && <LongDistanceTag />}
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <label className="block">
-            <span className="label-base">Emirate</span>
-            <select
-              className="input-base"
-              value={form.emirate}
-              onChange={(e) => set({ emirate: e.target.value })}
-            >
-              <option value="">Select…</option>
-              {EMIRATES.map((em) => (
-                <option key={em} value={em}>
-                  {em}
-                </option>
-              ))}
-            </select>
-          </label>
-          <TextField label="Address" value={form.address} onChange={(e) => set({ address: e.target.value })} />
-        </div>
-        {longDistance && (
-          <p className="text-xs text-attention">
-            Long-distance emirate — AED {TRAVEL_FEE_AED} travel fee; the website would only offer 9:30 AM.
-          </p>
-        )}
-      </section>
-
-      {/* Schedule */}
-      <section className="card-base space-y-4 p-5">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-text-secondary">Schedule</h2>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <label className="block">
-            <span className="label-base">Inspection date</span>
-            <input
-              type="date"
-              min={dubaiToday()}
-              value={form.inspection_date}
-              onChange={(e) => set({ inspection_date: e.target.value })}
-              className="input-base"
+        <FormSection title="Vehicle" sub="The car being inspected">
+          <div className="grid gap-4 sm:grid-cols-3">
+            <TextField label="Make" value={form.car_make} onChange={(e) => set({ car_make: e.target.value })} />
+            <TextField label="Model" value={form.car_model} onChange={(e) => set({ car_model: e.target.value })} />
+            <TextField label="Year" value={form.car_year} onChange={(e) => set({ car_year: e.target.value })} />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <TextField label="VIN / chassis" optional value={form.vin} onChange={(e) => set({ vin: e.target.value })} />
+            <TextField
+              label="Plate number"
+              optional
+              value={form.plate_number}
+              onChange={(e) => set({ plate_number: e.target.value })}
             />
-          </label>
-          <label className="block">
-            <span className="label-base">Time slot</span>
-            <select
-              className="input-base"
-              value={form.slot_time}
-              onChange={(e) => set({ slot_time: e.target.value as SlotTime })}
-            >
-              <option value="">Select…</option>
-              {SLOT_TIMES.map((t) => (
-                <option key={t} value={t}>
-                  {SLOTS[t]}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      </section>
+          </div>
+        </FormSection>
 
-      {/* Package & payment */}
-      <section className="card-base space-y-4 p-5">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-text-secondary">
-          Package &amp; payment
-        </h2>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <label className="block">
-            <span className="label-base">Package</span>
-            <select
-              className="input-base"
-              value={form.package_id}
-              onChange={(e) => set({ package_id: e.target.value as PackageType })}
-            >
-              {PACKAGE_LIST.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} — AED {p.price}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="block">
-            <span className="label-base">Total charged (AED)</span>
-            <input
-              type="number"
-              min={0}
-              inputMode="numeric"
-              value={form.total_price}
-              onChange={(e) => set({ total_price: e.target.value })}
-              placeholder={String(suggested)}
-              className="input-base"
-            />
-            <span className="mt-1 block text-xs text-text-muted">
-              Suggested: AED {suggested}
-              {travel > 0 ? ` (incl. AED ${travel} travel)` : ''}
-              {form.total_price.trim() === '' && ' — used if left blank'}
-            </span>
-          </label>
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <label className="block">
-            <span className="label-base">Payment status</span>
-            <select
-              className="input-base"
-              value={form.payment_status}
-              onChange={(e) => set({ payment_status: e.target.value as PaymentStatus })}
-            >
-              {PAYMENT_OPTIONS.map((p) => (
-                <option key={p} value={p}>
-                  {PAYMENT_STATUS_LABELS[p]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="block">
-            <span className="label-base">Assigned inspector</span>
-            <select
-              className="input-base"
-              value={form.assigned_inspector}
-              onChange={(e) => set({ assigned_inspector: e.target.value })}
-            >
-              <option value="">Unassigned</option>
-              {inspectors.map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.full_name}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        <TextAreaField
-          label="Internal notes"
-          optional
-          value={form.admin_notes}
-          onChange={(e) => set({ admin_notes: e.target.value })}
-        />
-      </section>
+        <FormSection title="Location" sub="Where the inspector goes" tag={longDistance ? <LongDistanceTag /> : null}>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block">
+              <span className="label-base">Emirate</span>
+              <select
+                className="input-base"
+                value={form.emirate}
+                onChange={(e) => set({ emirate: e.target.value })}
+              >
+                <option value="">Select…</option>
+                {EMIRATES.map((em) => (
+                  <option key={em} value={em}>
+                    {em}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <TextField label="Address" value={form.address} onChange={(e) => set({ address: e.target.value })} />
+          </div>
+          {longDistance && (
+            <p className="text-[12.5px] font-medium text-attention">
+              Long-distance emirate — AED {TRAVEL_FEE_AED} travel fee; the website would only offer 9:30 AM.
+            </p>
+          )}
+        </FormSection>
+
+        <FormSection title="Schedule" sub="The inspection’s date and time">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block">
+              <span className="label-base">Inspection date</span>
+              <input
+                type="date"
+                min={dubaiToday()}
+                value={form.inspection_date}
+                onChange={(e) => set({ inspection_date: e.target.value })}
+                className="input-base"
+              />
+            </label>
+            <label className="block">
+              <span className="label-base">Time slot</span>
+              <select
+                className="input-base"
+                value={form.slot_time}
+                onChange={(e) => set({ slot_time: e.target.value as SlotTime })}
+              >
+                <option value="">Select…</option>
+                {BOOKABLE_TIMES.map((t) => (
+                  <option key={t} value={t}>
+                    {timeLabel(t)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </FormSection>
+
+        <FormSection title="Package & payment" sub="What the customer pays, and who goes">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block">
+              <span className="label-base">Package</span>
+              <select
+                className="input-base"
+                value={form.package_id}
+                onChange={(e) => set({ package_id: e.target.value as PackageType })}
+              >
+                {PACKAGE_LIST.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} — AED {p.price}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="label-base">Total charged (AED)</span>
+              <input
+                type="number"
+                min={0}
+                inputMode="numeric"
+                value={form.total_price}
+                onChange={(e) => set({ total_price: e.target.value })}
+                placeholder={String(suggested)}
+                className="input-base tabular-nums"
+              />
+              <span className="mt-1 block text-[12px] text-text-secondary">
+                Suggested: <span className="font-semibold text-text-primary tabular-nums">AED {suggested}</span>
+                {travel > 0 ? ` (incl. AED ${travel} travel)` : ''}
+                {form.total_price.trim() === '' && ' — used if left blank'}
+              </span>
+            </label>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <label className="block">
+              <span className="label-base">Payment status</span>
+              <select
+                className="input-base"
+                value={form.payment_status}
+                onChange={(e) => set({ payment_status: e.target.value as PaymentStatus })}
+              >
+                {PAYMENT_OPTIONS.map((p) => (
+                  <option key={p} value={p}>
+                    {PAYMENT_STATUS_LABELS[p]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="label-base">Assigned inspector</span>
+              <select
+                className="input-base"
+                value={form.assigned_inspector}
+                onChange={(e) => set({ assigned_inspector: e.target.value })}
+              >
+                <option value="">Unassigned</option>
+                {inspectors.map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {i.full_name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <TextAreaField
+            label="Internal notes"
+            optional
+            value={form.admin_notes}
+            onChange={(e) => set({ admin_notes: e.target.value })}
+          />
+        </FormSection>
+      </div>
 
       {error && (
         <p className="rounded-input border border-fail/30 bg-fail-muted px-3 py-2 text-sm text-fail">
@@ -337,5 +328,20 @@ export function ManualBookingForm({
         </button>
       </div>
     </form>
+  )
+}
+
+function FormSection({ title, sub, tag, children }: { title: string; sub: string; tag?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section className="p-4 sm:p-5 lg:grid lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-8">
+      <div className="mb-4 lg:mb-0">
+        <h2 className="flex flex-wrap items-center gap-2 text-[15px] font-semibold text-text-primary">
+          {title}
+          {tag}
+        </h2>
+        <p className="mt-0.5 text-[12.5px] text-text-secondary">{sub}</p>
+      </div>
+      <div className="min-w-0 space-y-4">{children}</div>
+    </section>
   )
 }

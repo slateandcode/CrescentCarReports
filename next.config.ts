@@ -48,6 +48,9 @@ const securityHeaders = [
 ]
 
 const nextConfig: NextConfig = {
+  // Lets the demo dev server (launch config `dev-demo`) build into its own folder
+  // and run alongside the normal `dev` server; Next allows one dev server per distDir.
+  distDir: process.env.NEXT_DIST_DIR || '.next',
   reactStrictMode: true,
   // Don't advertise the framework/version on every response.
   poweredByHeader: false,

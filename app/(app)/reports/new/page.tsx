@@ -1,26 +1,30 @@
 import Link from 'next/link'
 import { ArrowLeft } from 'lucide-react'
+import { requireUser } from '@/lib/auth'
+import { getTraineeLookup } from '@/lib/payroll'
 import { PackageSelector } from '@/components/reports/PackageSelector'
+import { TraineePackagePicker } from './TraineePackagePicker'
 
 export const metadata = { title: 'New report' }
 
-export default function NewReportPage() {
+export default async function NewReportPage() {
+  const session = await requireUser()
+  // v591: trainees use this builder too — their report is a trainee report (no job, no payment).
+  const isTrainee = await getTraineeLookup().catch(() => () => false)
+  // Today in Dubai (pay roles change on Dubai days; UTC lags 4 hours behind).
+  const trainee = isTrainee(session.id, new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dubai' }).format(new Date()))
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div>
-        <Link
-          href="/reports"
-          className="inline-flex items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary"
-        >
+        <Link href={trainee ? '/reports?role=trainee' : '/reports'} className="-ml-1 inline-flex min-h-[44px] items-center gap-1.5 px-1 text-sm font-medium text-text-secondary hover:text-text-primary">
           <ArrowLeft size={16} /> Reports
         </Link>
-        <h1 className="mt-2 text-display-sm text-text-primary">Choose a package</h1>
-        <p className="mt-1 text-sm text-text-secondary">
-          The report builder adapts to the package — pick the inspection level to begin.
-        </p>
+        <h1 className="text-[26px] font-semibold leading-tight tracking-tight text-text-primary sm:text-[30px]">Choose a package</h1>
+        {!trainee && <p className="mt-1 text-sm text-text-secondary">The report builder adapts to the package — pick the inspection level to begin.</p>}
       </div>
 
-      <PackageSelector />
+      {trainee ? <TraineePackagePicker /> : <PackageSelector />}
     </div>
   )
 }

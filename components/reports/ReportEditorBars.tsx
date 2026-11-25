@@ -53,8 +53,11 @@ export function ReportTopBar({
   const scoreCls =
     score == null ? 'text-text-muted' : score >= 85 ? 'text-pass' : score >= 65 ? 'text-attention' : 'text-fail'
 
+  // Sticks just BELOW the app TopBar (sticky top-0 z-30: an h-16 row + its 1px
+  // border-b = 65px at every breakpoint). At top-0 it slid under that header
+  // once scrolled, hiding the save state — "Save failed" included.
   return (
-    <div className="no-print sticky top-0 z-20 -mx-4 border-b border-border bg-background/95 px-4 py-2.5 backdrop-blur sm:-mx-6 sm:px-6">
+    <div className="no-print sticky top-[65px] z-20 -mx-4 border-b border-border bg-background/95 px-4 py-2.5 backdrop-blur sm:-mx-6 sm:px-6">
       <div className="flex items-center gap-2">
         <span className="font-mono text-sm font-semibold text-accent">{reference}</span>
         <span className="rounded-tag border border-border bg-surface px-1.5 py-0.5 text-xs font-semibold text-text-secondary">
