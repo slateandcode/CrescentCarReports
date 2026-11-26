@@ -35,7 +35,7 @@ import {
   type SlotTime,
   type TimingMode,
 } from '@/lib/booking-types'
-import { PayPageNote, WhyChips, aedText, dayWord, slotLabel, whenText } from './bits'
+import { WhyChips, aedText, dayWord, slotLabel, whenText } from './bits'
 import { isB2B } from '@/lib/b2b-accounts'
 import { PlaceInput } from './PlaceInput'
 
@@ -845,7 +845,6 @@ function DonePanel({ done, onClose }: { done: Done; onClose: () => void }) {
                 <span className="font-semibold text-text-primary">1</span> · they pay <span className="px-1 text-text-muted">·</span>
                 <span className="font-semibold text-text-primary">2</span> · they send the exact pin and seller number
               </p>
-              <PayPageNote />
             </>
           )}
         </div>

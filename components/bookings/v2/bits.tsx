@@ -47,15 +47,6 @@ export function Initial({ name, className, muted }: { name: string; className?: 
   )
 }
 
-/** Visible caveat wherever the customer payment link is shown (until the website's /pay page ships). */
-export function PayPageNote({ className }: { className?: string }) {
-  return (
-    <p className={cn('text-[11.5px] leading-snug text-text-secondary', className)}>
-      The payment page lives on the website — it opens for customers once the website update is deployed.
-    </p>
-  )
-}
-
 /** "Why" chips under a recommendation. */
 export function WhyChips({ items, className }: { items: string[]; className?: string }) {
   if (!items.length) return null

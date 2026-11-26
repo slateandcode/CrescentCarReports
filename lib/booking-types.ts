@@ -428,8 +428,8 @@ export function sourceOptionOf(b: Pick<Booking, 'customer_source' | 'source_attr
 
 /**
  * Customer payment link. The permanent link is per booking (the protocol keeps
- * the same link across re-holds). NOTE: the /pay page does not exist on the
- * website yet — the UI says so wherever the link is shown. Staging sets
+ * the same link across re-holds). The page is the website's /pay/[ref]
+ * (live since 2026-11-26: Stripe Checkout, capacity lock at payment). Staging sets
  * NEXT_PUBLIC_PAY_LINK_BASE (lib/env.ts refuses a staging build without it), so a
  * test link never sends anyone to the real payment page.
  */

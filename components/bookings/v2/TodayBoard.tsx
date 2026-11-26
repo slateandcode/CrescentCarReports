@@ -4,7 +4,7 @@ import { JOB_TYPE_LABELS, areaOf, jobTypeOf, minutesToHm, type Booking } from '@
 import { AwaitingCard, type AwaitingItem } from './AwaitingCard'
 import { ReviewCard } from './ReviewCard'
 import { CustomerUpdates } from './CustomerUpdates'
-import { PayPageNote, whenText } from './bits'
+import { whenText } from './bits'
 import { PaymentRules } from './LogicExplainers'
 import { LOGIC_BTN } from './v591Styles'
 
@@ -96,11 +96,6 @@ export function TodayBoard({ board, params = {}, manager = true }: { board: Boar
         <div className="grid items-stretch gap-[7px] p-2 md:grid-cols-2 xl:grid-cols-3">{cards}</div>
       ) : (
         <p className="border-t border-[var(--bk-rule)] px-3 py-3 text-[12px] text-[var(--bk-faint)]">No payment links waiting.</p>
-      )}
-      {awaiting.length > 0 && (
-        <div className="border-t border-[var(--bk-rule)] px-3 py-2">
-          <PayPageNote />
-        </div>
       )}
     </section>
   )
