@@ -47,9 +47,6 @@ const FIELD = 'h-[39px] rounded-[9px] border border-[var(--bk-field-border)] bg-
 const GOLD = 'inline-flex min-h-[39px] items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] border border-[var(--bk-gold)] bg-[var(--bk-gold)] px-3.5 text-[12.5px] font-semibold text-[#171717] transition hover:brightness-95 disabled:opacity-60'
 
 const at = (date: string, slot: string, today: string) => `${dayWord(date, today)} · ${slotLabel(slot)}`
-/** "2:00" (no AM/PM — the select beside it carries that). */
-const clock = (slot: string) => slotLabel(slot).replace(/\s?[AP]M$/, '')
-const half = (slot: string) => (hmToMinutes(slot) >= 12 * 60 ? 'PM' : 'AM')
 
 /** An option's effect on customers waiting to pay (v591 "soft-hold impact"). */
 function impact(o: OptionView): { text: string; tone: 'clean' | 'fpw' | 'moves' } {
@@ -59,34 +56,21 @@ function impact(o: OptionView): { text: string; tone: 'clean' | 'fpw' | 'moves' 
   return competing.length ? { text: `First Paid Wins with ${names(competing)}`, tone: 'fpw' } : { text: `Moves ${names(o.soft)}`, tone: 'moves' }
 }
 
-/** A time field the v591 way: "2:00" + an AM/PM select, over the bookable quarter hours. */
+/**
+ * The time field: ONE list of every bookable quarter hour, each with its AM/PM
+ * ("9:30 AM" … "9:00 PM"). It used to be v591's "2:00" + a separate AM/PM
+ * select, which only listed the half picked — with PM showing, 11:00 and
+ * 11:30 AM simply weren't there (Ronit, 2026-11-25).
+ */
 function TimeField({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
-  const ap = half(value)
-  const inHalf = BOOKABLE_TIMES.filter((t) => half(t) === ap)
-  const switchTo = (next: 'AM' | 'PM') => {
-    if (next === ap) return
-    const shifted = hmToMinutes(value) + (next === 'PM' ? 12 * 60 : -12 * 60)
-    const pool = BOOKABLE_TIMES.filter((t) => half(t) === next)
-    if (!pool.length) return
-    const best = pool.reduce((a, t) => (Math.abs(hmToMinutes(t) - shifted) < Math.abs(hmToMinutes(a) - shifted) ? t : a), pool[0])
-    onChange(best)
-  }
   return (
-    <span className="grid grid-cols-[minmax(0,1fr)_78px] gap-1.5">
-      <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} className={FIELD}>
-        {inHalf.map((t) => (
-          <option key={t} value={t}>
-            {clock(t)}
-          </option>
-        ))}
-      </select>
-      <select value={ap} onChange={(e) => switchTo(e.target.value as 'AM' | 'PM')} aria-label={`${label} AM or PM`} className={FIELD}>
-        <option value="AM" disabled={!BOOKABLE_TIMES.some((t) => half(t) === 'AM')}>
-          AM
+    <select value={value} onChange={(e) => onChange(e.target.value)} aria-label={label} className={cn(FIELD, 'w-full')}>
+      {BOOKABLE_TIMES.map((t) => (
+        <option key={t} value={t}>
+          {slotLabel(t)}
         </option>
-        <option value="PM">PM</option>
-      </select>
-    </span>
+      ))}
+    </select>
   )
 }
 

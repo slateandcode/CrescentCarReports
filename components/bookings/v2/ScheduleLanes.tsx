@@ -1,14 +1,13 @@
 'use client'
 
-import { useEffect, useRef, useState, useTransition } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 import { ArrowUpRight, Clock, Home, Loader2, MoreHorizontal, Phone, TriangleAlert, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { ScheduleCardInfo } from '@/lib/bookings-data'
 import { formatMin, type DayBlock, type DayPlan } from '@/lib/scheduling'
-import { DAILY_JOB_TARGET, WEEKDAYS, formatMinutes, minutesToHm, paymentLink, weekdayOf } from '@/lib/booking-types'
+import { DAILY_JOB_TARGET, WEEKDAYS, formatMinutes, hmToMinutes, minutesToHm, paymentLink, weekdayOf } from '@/lib/booking-types'
 import { cancelBooking, moveBooking, type MoveResult } from '@/app/(app)/bookings/actions'
 import { NowLine } from './NowLine'
 import { toneOf } from './laneTones'
@@ -62,7 +61,6 @@ export function ScheduleLanes({
   /** Each inspector's colour (index into LANE_TONES), by team order. */
   tones?: Record<string, number>
 }) {
-  const router = useRouter()
   const cols = Math.max(plans.length, 1)
   const colOf = (off: boolean) => (off && cols > 1 ? `minmax(${OFF_COL}px, 0.8fr)` : `minmax(${COL}px, 1fr)`)
   const template = plans.length ? `${GUTTER}px ${plans.map((p) => colOf(p.dayOff)).join(' ')}` : `${GUTTER}px minmax(${COL}px, 1fr)`
@@ -75,6 +73,18 @@ export function ScheduleLanes({
   const [toast, setToast] = useState<Toast | null>(null)
   const [pending, start] = useTransition()
   const seq = useRef(0)
+  // Optimistic moves (Ronit 2026-11-25: dragging felt "laggy / sometimes doesn't move"): a dropped card
+  // jumps to its new lane and time at once, faded while the server checks and saves it, and snaps back
+  // if the move is refused. The server's answer (the action revalidates /bookings) replaces it.
+  const [moved, setMoved] = useState<Record<string, { laneId: string; startMin: number }>>({})
+  const shown = useMemo(() => applyMoves(plans, moved), [plans, moved])
+  const unmove = (id: string) =>
+    setMoved((m) => {
+      if (!(id in m)) return m
+      const rest = { ...m }
+      delete rest[id]
+      return rest
+    })
 
   // A toast clears itself (an Undo stays a little longer).
   useEffect(() => {
@@ -85,31 +95,49 @@ export function ScheduleLanes({
 
   const say = (kind: Toast['kind'], message: string, undo?: Toast['undo']) => setToast({ id: ++seq.current, kind, message, undo })
 
-  /** Move a card; on success the toast offers Undo (back where it was — checked again like any move). */
-  const move = (card: CardRef, to: Target, after?: () => void) =>
+  /** Show a card at its new place right away (same day only — another day leaves this board). */
+  const place = (id: string, to: Target) => {
+    if (to.date === date) setMoved((m) => ({ ...m, [id]: { laneId: to.inspectorId, startMin: hmToMinutes(to.time) } }))
+  }
+
+  /**
+   * Move a card; on success the toast offers Undo (back where it was — checked again like any move).
+   * No router.refresh(): moveBooking revalidates /bookings, so its reply already carries the updated
+   * board — refreshing again rendered the whole page twice per drag.
+   */
+  const move = (card: CardRef, to: Target, after?: () => void) => {
+    place(card.id, to)
     start(async () => {
       const r: MoveResult = await moveBooking(card.id, to).catch(() => ({ ok: false, error: 'Could not reach the server. Nothing was changed.' }))
+      unmove(card.id)
       if (!r.ok) return say('error', r.error ?? 'Could not move it.')
       after?.()
       say('done', r.message ?? 'Moved.', r.undo?.inspectorId ? { bookingId: card.id, to: { inspectorId: r.undo.inspectorId, date: r.undo.date, time: r.undo.time } } : undefined)
-      router.refresh()
     })
+  }
 
-  const undo = (u: NonNullable<Toast['undo']>) =>
+  const undo = (u: NonNullable<Toast['undo']>) => {
+    setToast(null)
+    place(u.bookingId, u.to)
     start(async () => {
-      setToast(null)
       const r = await moveBooking(u.bookingId, u.to).catch(() => ({ ok: false, error: 'Could not reach the server.' }) as MoveResult)
+      unmove(u.bookingId)
       say(r.ok ? 'done' : 'error', r.ok ? 'Move undone.' : `Can’t undo: ${r.error ?? 'try again'}`)
-      if (r.ok) router.refresh()
     })
+  }
 
   const minAt = (e: React.DragEvent, el: HTMLElement) => {
     const y = e.clientY - el.getBoundingClientRect().top - (drag?.grab ?? 0)
     return Math.max(START, Math.min(21 * 60, Math.round((START + (y * 60) / HOUR) / 15) * 15))
   }
 
-  const tools: Tools | null = manager
-    ? {
+  // Stable between renders, so the cards (memoised LaneBlocks) don't all redraw on every dragover.
+  const busy = drag?.card.id ?? null
+  const savingKey = Object.keys(moved).sort().join('|')
+  const tools = useMemo<Tools | null>(
+    () =>
+      manager
+        ? {
         dragStart: (card, e) => {
           const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
           e.dataTransfer.setData('text/plain', card.id)
@@ -122,9 +150,12 @@ export function ScheduleLanes({
           setHover(null)
         },
         openMenu: (card, x, y) => setMenu({ card, x, y }),
-        busy: drag?.card.id ?? null,
+        busy,
+        saving: new Set(savingKey ? savingKey.split('|') : []),
       }
-    : null
+        : null,
+    [manager, busy, savingKey],
+  )
 
   return (
     <div className="-mx-4 mt-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
@@ -133,7 +164,7 @@ export function ScheduleLanes({
         <div className="grid border-b border-[var(--bk-grid-line)] bg-[var(--bk-grid-head)]" style={{ gridTemplateColumns: template }}>
           <span className="flex items-center px-2.5 text-[10px] font-black uppercase tracking-[0.08em] text-text-muted">Time</span>
           {plans.length === 0 && <span className="px-3 py-3 text-[12.5px] text-text-secondary">No active inspectors.</span>}
-          {plans.map((p) => (
+          {shown.map((p) => (
             <LaneHead key={p.crew.id} p={p} date={date} month={monthJobs[p.crew.id] ?? 0} tone={tones[p.crew.id]} slim={p.dayOff && cols > 1} />
           ))}
         </div>
@@ -155,7 +186,7 @@ export function ScheduleLanes({
             )
           })}
           <span className="border-r border-[var(--bk-grid-line)] bg-[var(--bk-grid-head)]" />
-          {plans.map((p) => (
+          {shown.map((p) => (
             <div
               key={p.crew.id}
               className={cn('relative border-l border-[var(--bk-grid-line)]', p.dayOff && 'bg-[var(--bk-grid-off)]', drag && hover?.lane === p.crew.id && 'bg-chart-1/[0.05]')}
@@ -234,7 +265,6 @@ export function ScheduleLanes({
             start(async () => {
               const r = await cancelBooking(card.id).catch(() => ({ ok: false, error: 'Could not reach the server.' }))
               say(r.ok ? 'done' : 'error', r.ok ? `${card.info?.customer.split(' ')[0] ?? 'Booking'} cancelled.` : (r.error ?? 'Could not cancel.'))
-              if (r.ok) router.refresh()
             })
           }}
         />
@@ -242,7 +272,6 @@ export function ScheduleLanes({
       {editing && <MoveDialog card={editing} plans={plans} date={date} today={today} onClose={() => setEditing(null)} onMoved={(r) => {
         setEditing(null)
         say('done', r.message ?? 'Moved.', r.undo?.inspectorId ? { bookingId: editing.id, to: { inspectorId: r.undo.inspectorId, date: r.undo.date, time: r.undo.time } } : undefined)
-        router.refresh()
       }} />}
       {toast &&
         typeof document !== 'undefined' &&
@@ -282,6 +311,8 @@ interface Tools {
   openMenu: (card: CardRef, x: number, y: number) => void
   /** The card being dragged (drawn faded). */
   busy: string | null
+  /** Cards moved on screen whose save is still running (drawn faded too). */
+  saving: Set<string>
 }
 
 /** v591 lane head: the inspector's colour pill, "(N jobs this month)", then the day's load. */
@@ -311,8 +342,8 @@ function LaneHead({ p, date, month, tone, slim }: { p: DayPlan; date: string; mo
   )
 }
 
-/** One lane's blocks: travel behind, jobs on top; overlapping pending payments become one First Paid Wins card. */
-function LaneBlocks({ p, info, tools, manager }: { p: DayPlan; info: Record<string, ScheduleCardInfo>; tools: Tools | null; manager: boolean }) {
+/** One lane's blocks: travel behind, jobs on top; overlapping pending payments become one First Paid Wins card. Memoised: a drag's hover changes don't redraw them. */
+const LaneBlocks = memo(function LaneBlocks({ p, info, tools, manager }: { p: DayPlan; info: Record<string, ScheduleCardInfo>; tools: Tools | null; manager: boolean }) {
   const pendings = p.blocks.filter((b) => b.kind === 'pending')
   // Clusters of pending payments that overlap each other (sorted by start) — 2+ = First Paid Wins.
   const clusters: DayBlock[][] = []
@@ -338,6 +369,31 @@ function LaneBlocks({ p, info, tools, manager }: { p: DayPlan; info: Record<stri
       ))}
     </>
   )
+})
+
+/**
+ * The board with optimistic moves applied: each moved card leaves its lane and
+ * lands in the target lane at its new time (same length). Lanes nothing moved
+ * in or out of keep their object, so their memoised cards don't redraw.
+ */
+function applyMoves(plans: DayPlan[], moved: Record<string, { laneId: string; startMin: number }>): DayPlan[] {
+  const ids = Object.keys(moved)
+  if (!ids.length) return plans
+  const isMoved = (b: DayBlock) => !!b.item && ids.includes(b.item.id) && (b.kind === 'job' || b.kind === 'pending' || b.kind === 'paid_waiting')
+  const taken: DayBlock[] = []
+  for (const p of plans) for (const b of p.blocks) if (isMoved(b)) taken.push(b)
+  if (!taken.length) return plans
+  return plans.map((p) => {
+    const incoming = taken
+      .filter((b) => moved[b.item!.id].laneId === p.crew.id)
+      .map((b) => {
+        const startMin = moved[b.item!.id].startMin
+        return { ...b, startMin, endMin: startMin + (b.endMin - b.startMin) }
+      })
+    const leaving = p.blocks.some(isMoved)
+    if (!leaving && !incoming.length) return p
+    return { ...p, blocks: [...p.blocks.filter((b) => !isMoved(b)), ...incoming] }
+  })
 }
 
 const range = (a: number, b: number) => {
@@ -364,7 +420,7 @@ function useCardTools(card: CardRef, tools: Tools | null) {
     timer.current = null
   }
   return {
-    faded: tools.busy === card.id,
+    faded: tools.busy === card.id || tools.saving.has(card.id),
     more: (e: React.MouseEvent) => {
       e.preventDefault()
       e.stopPropagation()
