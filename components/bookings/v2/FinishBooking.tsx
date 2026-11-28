@@ -114,6 +114,9 @@ export function NewBookingButton({ label, className }: { label?: string; classNa
   )
 }
 
+/** Stripe's smallest card payment in AED — the website's pay page refuses less (STRIPE_MIN_AED there). */
+const CARD_MIN_AED = 2
+
 const JOB_OPTIONS: { value: BookingJobType; label: string; price: number }[] = [
   { value: 'standard', label: 'Standard', price: PACKAGES.standard.price },
   { value: 'premium', label: 'Premium', price: PACKAGES.premium.price },
@@ -305,6 +308,9 @@ function FinishBookingDialog({ prefill, today, onClose, onCreated }: { prefill: 
     if (!Number.isFinite(total) || total < 0) return setError('Enter a valid final amount.')
     const dep = Math.round(Number(deposit))
     if (method === 'deposit' && (!Number.isFinite(dep) || dep <= 0 || dep >= total)) return setError(`The deposit must be more than AED 0 and less than ${aedText(total)}.`)
+    // Stripe takes no card payment under AED 2: a smaller link fails at "Pay" (Ronit's 1 AED test, 2026-11-28).
+    if (method === 'online' && total > 0 && total < CARD_MIN_AED) return setError(`Card payment links start from AED ${CARD_MIN_AED} (Stripe’s minimum). Use bank transfer or cash for less.`)
+    if (method === 'deposit' && dep < CARD_MIN_AED) return setError(`The deposit must be at least AED ${CARD_MIN_AED} — Stripe’s smallest card payment.`)
     if (sourceOpt?.detail && !sourceDetail.trim()) return setError(sourceOpt.detail)
     const held = isPendingMethod(method)
     const link = method === 'online' || method === 'deposit'

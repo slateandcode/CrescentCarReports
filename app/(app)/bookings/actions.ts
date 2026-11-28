@@ -381,6 +381,9 @@ export async function createManualBooking(input: ManualBookingInput): Promise<Bo
     deposit = Math.round(Number(input.deposit_aed))
     if (!Number.isFinite(deposit) || deposit <= 0 || deposit >= total) return { ok: false, error: `The deposit must be more than AED 0 and less than AED ${total}.` }
   }
+  // Stripe takes no card payment under AED 2 — such a link could never be paid (Ronit's 1 AED test, 2026-11-28).
+  if (method === 'online' && total > 0 && total < 2) return { ok: false, error: 'Card payment links start from AED 2 (Stripe’s minimum). Use bank transfer or cash for less.' }
+  if (method === 'deposit' && deposit !== null && deposit < 2) return { ok: false, error: 'The deposit must be at least AED 2 — Stripe’s smallest card payment.' }
   // No source picked: a lead logged in Marketing → Daily inquiries keeps its channel.
   const fromInquiry = input.customer_source ? null : await inquirySourceFor(input.customer_phone)
   const source = input.customer_source ?? fromInquiry?.source ?? null
