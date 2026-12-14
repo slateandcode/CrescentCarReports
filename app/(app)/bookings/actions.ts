@@ -453,7 +453,7 @@ export async function createManualBooking(input: ManualBookingInput): Promise<Bo
 
   // Who: the inspector Quick availability showed (pinned — rechecked alone), else the engine's pick.
   const pinned = input.inspector_id && !chosen ? input.inspector_id : null
-  const pick = await bestInspectorFor(draft, pinned)
+  const pick = await bestInspectorFor(draft, pinned, viewerOf(session))
   if (pinned && !pick.inspectorId) {
     const name = (await nameOf(pinned)) ?? 'That inspector'
     return { ok: false, error: `${name} is no longer free at ${timeLabel(input.slot_time)} (${pick.whyNot[0]?.replace(/^[^—]+— /, '') ?? 'check again'}). Availability was refreshed instead of switching to somebody else — pick again.` }
@@ -520,9 +520,10 @@ async function recentDuplicate(adminId: string, d: Booking): Promise<Booking | n
   return row && (row.payment_method ?? 'online') === (d.payment_method ?? 'online') ? row : null
 }
 
+/** First name of whoever got the booking (an inspector's own client can't read colleagues' profiles). */
 async function nameOf(id: string | null): Promise<string | undefined> {
   if (!id) return undefined
-  const team = await getInspectorsLite()
+  const team = await getInspectorsLite(!IS_DEMO && isServiceConfigured() ? createServiceClient() : undefined)
   return team.find((i) => i.id === id)?.full_name.split(' ')[0]
 }
 
@@ -602,25 +603,33 @@ export async function checkAvailability(q: CheckInput): Promise<{ ok: boolean; e
   const point = place ? pointFor(place) : { lat: q.lat ?? null, lng: q.lng ?? null }
   return {
     ok: true,
-    result: await quickCheck({ date, address, emirate: place?.emirate ?? q.emirate ?? guessEmirate(address), lat: point.lat, lng: point.lng, jobType: q.jobType, timing, excludeId: q.excludeId }),
+    result: await quickCheck({ date, address, emirate: place?.emirate ?? q.emirate ?? guessEmirate(address), lat: point.lat, lng: point.lng, jobType: q.jobType, timing, excludeId: q.excludeId }, viewerOf(session)),
     place,
   }
 }
 
-async function loadBooking(id: string): Promise<Booking | null> {
+/** Whose eyes the scheduling engine reads with: null = CEO / Admin, an inspector's id otherwise (lib/bookings-data teamWorld). */
+const viewerOf = (session: { id: string; profile: { role: string } }) => (session.profile.role === 'admin' ? null : session.id)
+
+async function loadBooking(id: string, madeBy?: string | null): Promise<Booking | null> {
   if (IS_DEMO) {
     const { demoBookingsState } = await import('@/lib/bookings-demo')
     return demoBookingsState().bookings.find((b) => b.id === id) ?? null
   }
   const supabase = await createClient()
   const { data } = await supabase.from('bookings').select('*').eq('id', id).maybeSingle()
-  return (data as Booking | null) ?? null
+  if (data || !madeBy || !isServiceConfigured()) return (data as Booking | null) ?? null
+  // An inspector's own request drawn on a colleague: theirs to follow up, but RLS hides it from them.
+  const { data: mine } = await createServiceClient().from('bookings').select('*').eq('id', id).eq('created_by', madeBy).maybeSingle()
+  return (mine as Booking | null) ?? null
 }
 
 /** "Check availability" on a request whose time was taken: is its time free right now? Else the closest times. */
 export async function recheckHold(id: string): Promise<{ ok: boolean; error?: string; result?: AvailabilityView }> {
-  if (!(await requireBookingsSession())) return { ok: false, error: 'Only the CEO, Admin and inspectors can check availability.' }
-  const b = await loadBooking(id)
+  const session = await requireBookingsSession()
+  if (!session) return { ok: false, error: 'Only the CEO, Admin and inspectors can check availability.' }
+  const viewer = viewerOf(session)
+  const b = await loadBooking(id, viewer)
   if (!b) return { ok: false, error: 'Booking not found.' }
   const today = todayDubai()
   const result = await quickCheck({
@@ -632,10 +641,10 @@ export async function recheckHold(id: string): Promise<{ ok: boolean; error?: st
     jobType: jobTypeOf(b),
     timing: { mode: 'exact', time: hmToMinutes(b.slot_time) },
     excludeId: b.id,
-  })
+  }, viewer)
   // Nothing free at its time → the customer gets the client's "no longer available" message.
   if (result.requested && !result.requested.available) {
-    const alts = (await alternativeTextFor(b)).slice(0, 3)
+    const alts = (await alternativeTextFor(b, 3, viewer)).slice(0, 3)
     await queueNotice(b.id, 'recheck_no_capacity', noticeMessage('recheck_no_capacity', b.customer_name, timeLabel(b.slot_time), alts))
     revalidateBooking(b.id)
   }

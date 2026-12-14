@@ -37,6 +37,7 @@ export default async function BookingsPage({
   const role = await bookingsRole(session)
   if (!role) redirect('/my-jobs')
   const manager = role === 'manager'
+  const viewer = manager ? null : session.id
 
   const today = dubaiToday()
   const scheduleDate = sp.date && DATE_RE.test(sp.date) && !Number.isNaN(Date.parse(sp.date)) ? sp.date : today
@@ -44,7 +45,7 @@ export default async function BookingsPage({
   const leadSource = sourceOptionFromParam(sp.source, sp.attribution)
   const lead = sp.enquiry && sp.phone ? { phone: sp.phone.slice(0, 32), sourceKey: leadSource?.key ?? null, sourceLabel: leadSource?.label ?? null } : null
 
-  const [board, schedule, assign] = await Promise.all([getBookingsBoard(), getTeamSchedule(scheduleDate), manager && sp.assign ? getAssignContext(sp.assign) : null])
+  const [board, schedule, assign] = await Promise.all([getBookingsBoard(viewer), getTeamSchedule(scheduleDate, viewer), manager && sp.assign ? getAssignContext(sp.assign) : null])
 
   const closeParams = new URLSearchParams()
   for (const [k, v] of Object.entries(sp)) if (v && k !== 'assign') closeParams.set(k, v)

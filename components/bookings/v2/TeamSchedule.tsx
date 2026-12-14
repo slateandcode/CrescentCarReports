@@ -147,19 +147,26 @@ export function TeamSchedule({
           <Legend dot="bg-[var(--bk-dot-rest)]">Rest at home</Legend>
         </div>
         {/* Homes are edited on each member's Settings page — straight to it when one inspector is in view. */}
-        <Link href={focus ? `/settings/members/${encodeURIComponent(focus)}` : '/settings'} className={GHOST_BTN}>
-          Home locations
-        </Link>
+        {manager && (
+          <Link href={focus ? `/settings/members/${encodeURIComponent(focus)}` : '/settings'} className={GHOST_BTN}>
+            Home locations
+          </Link>
+        )}
       </div>
 
       {(waiting > 0 || warnings.length > 0) && (
         <div className="mb-3 space-y-1">
           {waiting > 0 && (
             <p className="text-[12.5px] text-text-secondary">
-              {waiting} paid job{waiting === 1 ? '' : 's'} waiting for dispatch that day —{' '}
-              <a href="#dispatch" className="font-semibold text-chart-1 hover:underline">
-                Dispatch review
-              </a>
+              {waiting} paid job{waiting === 1 ? '' : 's'} waiting for dispatch that day
+              {manager && (
+                <>
+                  {' — '}
+                  <a href="#dispatch" className="font-semibold text-chart-1 hover:underline">
+                    Dispatch review
+                  </a>
+                </>
+              )}
             </p>
           )}
           {warnings.map((w) => (

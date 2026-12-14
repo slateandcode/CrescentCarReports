@@ -3,7 +3,7 @@
 import { memo, useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
-import { ArrowUpRight, Clock, Home, Loader2, MoreHorizontal, Phone, TriangleAlert, X } from 'lucide-react'
+import { ArrowUpRight, Check, Clock, Home, Loader2, MoreHorizontal, Phone, Receipt, TriangleAlert, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { ScheduleCardInfo } from '@/lib/bookings-data'
 import { formatMin, type DayBlock, type DayPlan } from '@/lib/scheduling'
@@ -479,6 +479,17 @@ function MoreButton({ onClick, label, light }: { onClick: (e: React.MouseEvent) 
   )
 }
 
+/** "✓ Paid" / "AED 300 due": green when there's nothing left to collect, gold while money is still to come in. */
+function PaymentLine({ mark }: { mark: ScheduleCardInfo['payment'] }) {
+  const Icon = mark.tone === 'paid' ? Check : mark.tone === 'due' ? Clock : Receipt
+  return (
+    <span className={cn('mt-0.5 flex min-w-0 items-center gap-1 text-[11px] font-bold leading-[15px]', mark.tone === 'paid' ? 'text-pass' : mark.tone === 'due' ? 'text-[var(--bk-cal-pend-text)]' : 'text-text-secondary')}>
+      <Icon size={11} strokeWidth={2.75} className="shrink-0" aria-hidden />
+      <span className="truncate">{mark.text}</span>
+    </span>
+  )
+}
+
 function Block({ b, info, laneId, laneManager, tools, manager }: { b: DayBlock; info?: ScheduleCardInfo; laneId: string; laneManager: boolean; tools: Tools | null; manager: boolean }) {
   const top = Math.max(0, px(b.startMin))
   const height = Math.max(4, px(Math.min(b.endMin, END)) - top)
@@ -491,7 +502,7 @@ function Block({ b, info, laneId, laneManager, tools, manager }: { b: DayBlock; 
     const id = b.item!.id
     const unpaid = b.kind === 'pending'
     const waiting = b.kind === 'paid_waiting'
-    const title = `${range(b.startMin, b.endMin)} · ${b.label}${b.detail ? ` · ${b.detail}` : ''}${unpaid && info ? ` · ${info.customer}${info.vehicle ? ` · ${info.vehicle}` : ''}` : ''}${t.more ? ' · drag to move, right-click for options' : ''}`
+    const title = `${range(b.startMin, b.endMin)} · ${b.label}${b.detail ? ` · ${b.detail}` : ''}${unpaid && info ? ` · ${info.customer}${info.vehicle ? ` · ${info.vehicle}` : ''}` : ''}${b.kind === 'job' && info ? ` · ${info.payment.text}` : ''}${t.more ? ' · drag to move, right-click for options' : ''}`
     // v591 card: light teal with a solid teal edge (confirmed), dashed gold (pending payment), outlined (paid, waiting for dispatch).
     const cls = cn(
       'absolute inset-x-1.5 z-10 flex flex-col overflow-hidden rounded-[10px] border px-2.5 text-text-primary transition-shadow hover:shadow-[0_6px_18px_rgba(0,0,0,0.14)]',
@@ -547,7 +558,7 @@ function Block({ b, info, laneId, laneManager, tools, manager }: { b: DayBlock; 
         {/* v591: what to do about an unpaid one — the manager follows up himself; everyone else confirms with the manager. */}
         {unpaid && info && height >= 104 && (
           <span className="mt-0.5 flex min-w-0 items-center gap-2 rounded-md border border-border bg-card px-2 py-[3px] text-[10.5px] leading-tight">
-            <span className="min-w-0 truncate font-bold">{laneManager ? `Follow up with ${info.customer.split(' ')[0]}` : 'Confirm with manager'}</span>
+            <span className="min-w-0 truncate font-bold">{laneManager ? `Not paid · follow up with ${info.customer.split(' ')[0]}` : 'Not paid · confirm with manager'}</span>
             {call ? (
               <a href={`tel:${call.replace(/[^\d+]/g, '')}`} aria-label={`Call ${info.customer}`} className="relative z-[1] -my-3 ml-auto inline-flex min-h-9 shrink-0 items-center gap-1 font-semibold text-chart-1 hover:underline">
                 <Phone size={10} aria-hidden /> Call
@@ -557,9 +568,8 @@ function Block({ b, info, laneId, laneManager, tools, manager }: { b: DayBlock; 
             )}
           </span>
         )}
-        {b.kind === 'job' && info?.payment && height >= 128 && (
-          <span className="mt-1 block truncate text-[10px] font-bold uppercase tracking-[0.04em] text-chart-1">{info.payment}</span>
-        )}
+        {/* Has the customer paid? On every job card, whatever its length (a 90-minute card is 112 px tall). */}
+        {b.kind === 'job' && info && height >= 84 && <PaymentLine mark={info.payment} />}
         {!short && (
           <span className={cn('mt-auto flex min-w-0 items-center gap-1.5', unpaid ? 'pt-0.5' : 'pt-1')}>
             {waiting ? (

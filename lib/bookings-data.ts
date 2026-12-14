@@ -1,4 +1,4 @@
-import { createClient } from '@/lib/supabase/server'
+import { createClient, createServiceClient, isServiceConfigured } from '@/lib/supabase/server'
 import { IS_DEMO } from '@/lib/env'
 import {
   JOB_MINUTES,
@@ -311,6 +311,26 @@ export interface CapacityInfo {
   left: number
 }
 
+/**
+ * The team's schedule for whoever is looking. `viewer` null = CEO / Admin: their
+ * own client already reads everything. An inspector's id = a coordinator (the
+ * caller has checked bookingsRole): under RLS their client reads only their own
+ * profile and jobs, so the "team" was them alone and every colleague's time
+ * looked free. They get the whole team's day through the service client, with
+ * colleagues' customers by first name only.
+ */
+async function teamWorld(from: string, to: string, viewer: string | null): Promise<ScheduleWorld> {
+  if (!viewer) return loadWorld(from, to)
+  const world = await loadWorld(from, to, !IS_DEMO && isServiceConfigured() ? createServiceClient() : undefined)
+  return { ...world, ctx: { ...world.ctx, items: world.ctx.items.map((i) => (i.inspectorId === viewer ? i : { ...i, customer: shortCustomer(i.customer) })) } }
+}
+
+/** "Sara Ahmed" → "Sara"; "Training · Sara Ahmed" → "Training · Sara". */
+const shortCustomer = (name: string) => {
+  const training = name.startsWith('Training · ')
+  return `${training ? 'Training · ' : ''}${first(training ? name.slice('Training · '.length) : name)}`
+}
+
 function capacityOf(world: ScheduleWorld, date: string): CapacityInfo[] {
   return world.team.map((inspector) => {
     const crew = world.ctx.team.find((c) => c.id === inspector.id)!
@@ -496,15 +516,19 @@ function fpwGroups(statuses: Map<string, PendingStatus>): Map<string, string> {
   return out
 }
 
-/** Everything the Bookings page's action lanes render (runs automatic dispatch first). */
-export async function getBookingsBoard(): Promise<BoardData> {
+/**
+ * Everything the Bookings page's action lanes render (runs automatic dispatch first).
+ * `viewer`: an inspector's id (see teamWorld) — they get the payment links they made
+ * or that are drawn on them; moving requests and customer notices stay the manager's.
+ */
+export async function getBookingsBoard(viewer: string | null = null): Promise<BoardData> {
   const today = dubaiToday()
   const dispatched = await runAutoDispatch().catch(() => ({ assigned: [], review: [] }))
   // Awaiting payment lists EVERY open payment link — one for a date more than a
   // month out (a bank transfer especially, which is only confirmed from this
   // board) would otherwise never show up. Load far enough to cover the latest.
   const horizon = await pendingHorizon(today)
-  const [world, notices] = await Promise.all([loadWorld(today, horizon), readOpenNotices()])
+  const [world, notices] = await Promise.all([teamWorld(today, horizon, viewer), readOpenNotices()])
   const managers = new Set(world.team.filter((i) => i.is_manager).map((i) => i.id))
   const nameOf = (id: string | null | undefined) => first(world.team.find((i) => i.id === id)?.full_name)
   const statuses = pendingStatuses(world.ctx)
@@ -514,11 +538,12 @@ export async function getBookingsBoard(): Promise<BoardData> {
 
   for (const b of world.bookings) {
     if (b.booking_status !== 'pending_payment') continue
+    if (viewer && b.hold_inspector !== viewer && b.created_by !== viewer) continue
     const item = itemOf(b)
     const st = item ? statuses.get(b.id) : undefined
     if (!item || !st) continue
     // Re-delegated: the engine now draws it on a colleague at the customer's same time.
-    if (st.state !== 'taken' && st.inspector && b.hold_inspector && st.inspector.id !== b.hold_inspector) {
+    if (!viewer && st.state !== 'taken' && st.inspector && b.hold_inspector && st.inspector.id !== b.hold_inspector) {
       const from = nameOf(b.hold_inspector)
       // Who pushed it off the old inspector, worked out now — the log keeps only its message.
       const cause = pendingMoveCause(world, item, b.hold_inspector)
@@ -549,7 +574,7 @@ export async function getBookingsBoard(): Promise<BoardData> {
     // The time went to confirmed work (the other customer paid first): the
     // customer needs a ready message with alternatives — once per placement (a
     // move restarts hold_created_at), not again on every load after it's handled.
-    if (st.state === 'taken' && !notices.some((n) => n.bookingId === b.id && n.kind === 'original_time_lost')) {
+    if (!viewer && st.state === 'taken' && !notices.some((n) => n.bookingId === b.id && n.kind === 'original_time_lost')) {
       const message = noticeMessage('original_time_lost', b.customer_name, timeLabel(b.slot_time), alts.map((o) => whenLabel(o.date, o.startMin, today)))
       const noticeId = await queueNotice(b.id, 'original_time_lost', message, b.hold_created_at ?? b.created_at)
       if (noticeId) {
@@ -570,12 +595,12 @@ export async function getBookingsBoard(): Promise<BoardData> {
       a.booking.slot_time.localeCompare(b.booking.slot_time),
   )
 
-  const review = world.bookings
+  const review = (viewer ? [] : world.bookings)
     .filter((b) => ACTIVE_STATUSES.includes(b.booking_status) && !b.assigned_inspector && b.booking_status !== 'report_sent')
     .sort((a, b) => (a.paid_at ?? a.created_at).localeCompare(b.paid_at ?? b.created_at))
     .map((b) => ({ booking: b, reason: b.dispatch_review_reason ?? dispatched.review.find((r) => r.id === b.id)?.reason ?? 'Waiting for dispatch' }))
 
-  const events = await readDispatchEvents(8).catch(() => [])
+  const events = viewer ? [] : await readDispatchEvents(8).catch(() => [])
   const eventJobs: Record<string, BookingWithInspector> = {}
   for (const e of events) {
     if (e.kind !== 'auto_assigned' || !e.bookingId) continue
@@ -684,7 +709,7 @@ export interface TeamScheduleData {
   date: string
   serverNow: number
   today: string
-  team: InspectorLite[]
+  team: { id: string; full_name: string }[]
   /** Same order as `team`. */
   plans: DayPlan[]
   /** Confirmed + assigned jobs this month, per inspector (v437). */
@@ -704,7 +729,7 @@ export interface TeamScheduleData {
 export interface ScheduleCardInfo {
   vehicle: string
   job: string
-  payment: string | null
+  payment: PaymentMark
   customer: string
   phone: string
   /** Unpaid (Pending payment / First Paid Wins): the manager menu offers the payment link. */
@@ -717,12 +742,13 @@ export interface ScheduleCardInfo {
   rivals: string[]
 }
 
-export async function getTeamSchedule(date: string): Promise<TeamScheduleData> {
+/** `viewer`: an inspector's id (see teamWorld) — the same schedule without colleagues' customer details. */
+export async function getTeamSchedule(date: string, viewer: string | null = null): Promise<TeamScheduleData> {
   const monthStart = `${date.slice(0, 7)}-01`
   const monthEnd = addDaysISO(addDaysISO(monthStart, 32).slice(0, 7) + '-01', -1)
   const from = monthStart < addDaysISO(date, -4) ? monthStart : addDaysISO(date, -4)
   const to = monthEnd > addDaysISO(date, 4) ? monthEnd : addDaysISO(date, 4)
-  const world = await loadWorld(from, to)
+  const world = await teamWorld(from, to, viewer)
   // Pending payments are drawn where the engine places them now (a lost one isn't drawn — it's in Awaiting payment).
   const statuses = pendingStatuses(world.ctx)
   const ctx = {
@@ -740,8 +766,8 @@ export async function getTeamSchedule(date: string): Promise<TeamScheduleData> {
     date,
     serverNow: Date.now(),
     today: world.ctx.today,
-    team: world.team,
-    plans: ctx.team.map((c) => planDay(ctx, c, date)),
+    team: world.team.map((i) => ({ id: i.id, full_name: i.full_name })),
+    plans: ctx.team.map((c) => cardsOnly(planDay(ctx, c, date), viewer === null || viewer === c.id)),
     monthJobs,
     monthLabel: new Date(`${monthStart}T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }),
     loads,
@@ -754,9 +780,9 @@ export async function getTeamSchedule(date: string): Promise<TeamScheduleData> {
           {
             vehicle: [b.car_make, b.car_model].filter(Boolean).join(' '),
             job: JOB_TYPE_LABELS[jobTypeOf(b)],
-            payment: paymentReminder(b),
-            customer: b.customer_name,
-            phone: b.customer_phone,
+            payment: paymentMark(b),
+            customer: viewer && b.assigned_inspector !== viewer ? first(b.customer_name) : b.customer_name,
+            phone: viewer && b.assigned_inspector !== viewer ? '' : b.customer_phone,
             unpaid: b.booking_status === 'pending_payment' && !b.paid_at,
             link: b.payment_method === 'online' || b.payment_method === 'deposit' || !b.payment_method,
             completed: b.booking_status === 'report_sent',
@@ -770,15 +796,38 @@ export async function getTeamSchedule(date: string): Promise<TeamScheduleData> {
 
 
 /**
- * v449 payment reminders on the timeline and My Jobs: what's still to collect
- * on the job ("CASH · AED 399 TO COLLECT", "BALANCE AED 299 DUE").
+ * A day plan as it goes to the browser: the cards draw names, areas and times,
+ * so pay rates, home pins and customers' exact addresses stay on the server.
+ * `showHome` false (an inspector looking at a colleague): "Leave home at …", not the area they live in.
  */
-export function paymentReminder(b: Booking): string | null {
-  if (isCashDue(b)) return `Cash · ${aedLabel(b.total_price)} to collect`
+function cardsOnly(p: DayPlan, showHome: boolean): DayPlan {
+  const blank = { label: '', lat: null, lng: null }
+  return {
+    ...p,
+    crew: { ...p.crew, home: blank, commissionRate: undefined },
+    blocks: p.blocks.map((b) => {
+      if (b.item) return { ...b, item: { ...b.item, place: blank } }
+      return b.kind === 'leave' && !showHome ? { ...b, label: `Leave home at ${formatMin(b.startMin)}` } : b
+    }),
+  }
+}
+
+/** Has the customer paid? Shown on every schedule card: `paid` nothing left to collect, `due` money still to come in. */
+export interface PaymentMark {
+  tone: 'paid' | 'due' | 'neutral'
+  text: string
+}
+
+export function paymentMark(b: Booking): PaymentMark {
+  if (b.payment_status === 'refunded') return { tone: 'neutral', text: 'Refunded' }
+  if (b.payment_method === 'invoice') return { tone: 'neutral', text: 'Invoice' }
+  if (b.payment_method === 'cash') return isCashDue(b) ? { tone: 'due', text: `Cash ${aedLabel(b.total_price)} to collect` } : { tone: 'paid', text: 'Paid · cash' }
   const bal = balanceDue(b)
-  if (bal > 0) return `Balance ${aedLabel(bal)} due`
-  if (b.payment_method === 'invoice') return 'Invoice'
-  return null
+  if (bal > 0) return { tone: 'due', text: `Deposit paid · ${aedLabel(bal)} due` }
+  if (b.paid_at || b.payment_status === 'paid') return { tone: 'paid', text: 'Paid' }
+  // 'manual' = added by the team, paid outside the link (cash / transfer before payment methods existed).
+  if (b.payment_status === 'manual') return { tone: 'paid', text: 'Paid offline' }
+  return { tone: 'due', text: 'Not paid yet' }
 }
 
 const aedLabel = (n: number) => `AED ${Math.round(n).toLocaleString('en-AE')}`
@@ -931,8 +980,8 @@ function withPendingPlaced(ctx: EngineCtx): EngineCtx {
 }
 
 /** Quick Availability / Finish booking re-check / a pending request's recheck — the engine's preview. */
-export async function quickCheck(q: QuickQuery): Promise<AvailabilityView> {
-  const world = await loadWorld(q.date, addDaysISO(q.date, 8))
+export async function quickCheck(q: QuickQuery, viewer: string | null = null): Promise<AvailabilityView> {
+  const world = await teamWorld(q.date, addDaysISO(q.date, 8), viewer)
   const label = q.emirate && !q.address.toLowerCase().includes(q.emirate.toLowerCase()) ? `${q.address}, ${q.emirate}` : q.address
   const placed = withPendingPlaced(world.ctx)
   const ctx = q.excludeId ? { ...placed, items: placed.items.filter((i) => i.id !== q.excludeId) } : placed
@@ -963,8 +1012,8 @@ export async function quickCheck(q: QuickQuery): Promise<AvailabilityView> {
  * while they can, else the best one. `conflicts` = customers already waiting
  * to pay for that inspector's time (selling it makes them First Paid Wins).
  */
-export async function bestInspectorFor(b: Booking, pinned?: string | null): Promise<{ inspectorId: string | null; whyNot: string[]; conflicts: string[] }> {
-  const world = await loadWorld(b.inspection_date, b.inspection_date)
+export async function bestInspectorFor(b: Booking, pinned?: string | null, viewer: string | null = null): Promise<{ inspectorId: string | null; whyNot: string[]; conflicts: string[] }> {
+  const world = await teamWorld(b.inspection_date, b.inspection_date, viewer)
   const placed = withPendingPlaced(world.ctx)
   const ctx = { ...placed, items: placed.items.filter((i) => i.id !== b.id) }
   const item = itemOf({ ...b, booking_status: 'time_confirmed', assigned_inspector: null })!
@@ -1013,7 +1062,7 @@ export async function checkMove(
 
 
 /** The nearest workable times for a booking, as notice text ("today 4:00 PM"). */
-export async function alternativeTextFor(b: Booking, n = 3): Promise<string[]> {
-  const world = await loadWorld(b.inspection_date < dubaiToday() ? dubaiToday() : b.inspection_date, addDaysISO(b.inspection_date, 8))
+export async function alternativeTextFor(b: Booking, n = 3, viewer: string | null = null): Promise<string[]> {
+  const world = await teamWorld(b.inspection_date < dubaiToday() ? dubaiToday() : b.inspection_date, addDaysISO(b.inspection_date, 8), viewer)
   return alternativesFor(world, b, n).map((o) => whenLabel(o.date, o.startMin, world.ctx.today))
 }
