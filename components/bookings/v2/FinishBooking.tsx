@@ -37,6 +37,7 @@ import {
 } from '@/lib/booking-types'
 import { WhyChips, aedText, dayWord, slotLabel, whenText } from './bits'
 import { isB2B } from '@/lib/b2b-accounts'
+import { mapsLinkIn } from '@/lib/maps-link'
 import { PlaceInput } from './PlaceInput'
 
 /**
@@ -182,6 +183,10 @@ type Done = {
   deposit: number | null
   phone: string
   inspector: string | null
+  /** What the customer is still asked for after paying. */
+  missing: string[]
+  /** The seller's number / Maps link typed here didn't save with the booking. */
+  detailsLost: boolean
 }
 
 function FinishBookingDialog({ prefill, today, onClose, onCreated }: { prefill: FinishPrefill; today: string; onClose: () => void; onCreated: () => void }) {
@@ -208,6 +213,10 @@ function FinishBookingDialog({ prefill, today, onClose, onCreated }: { prefill: 
   const [sourceDetail, setSourceDetail] = useState('')
   const sourceOpt = SOURCE_OPTIONS.find((o) => o.key === sourceKey) ?? null
   const [timing, setTiming] = useState<Timing>('attending')
+  // Optional: what the customer already told us — with both, the payment page doesn't ask again.
+  const [mapsLink, setMapsLink] = useState('')
+  const [seller, setSeller] = useState('')
+  const missing = [...(mapsLinkIn(mapsLink) || pinOf(place) ? [] : ['the Google Maps link']), ...(seller.trim() ? [] : ['the seller’s number'])]
   const [pinned, setPinned] = useState<{ id: string; name: string } | null>(prefill.inspector ?? null)
   const [check, setCheck] = useState<Check>({ state: 'idle' })
   const [error, setError] = useState<string | null>(null)
@@ -305,6 +314,9 @@ function FinishBookingDialog({ prefill, today, onClose, onCreated }: { prefill: 
     if (!date) return setError('Pick a date.')
     if (!slot) return setError('Pick the requested time.')
     if (!address.trim()) return setError('Enter the inspection location.')
+    if (mapsLink.trim() && !mapsLinkIn(mapsLink)) return setError('That isn’t a Google Maps link. In Google Maps tap Share, then Copy link — or leave it empty.')
+    const sellerPh = fullPhone(seller)
+    if (sellerPh && normalizePhoneForWa(sellerPh).length < 8) return setError('Check the seller’s number — it looks too short. You can also leave it empty.')
     if (!Number.isFinite(total) || total < 0) return setError('Enter a valid final amount.')
     const dep = Math.round(Number(deposit))
     if (method === 'deposit' && (!Number.isFinite(dep) || dep <= 0 || dep >= total)) return setError(`The deposit must be more than AED 0 and less than ${aedText(total)}.`)
@@ -345,10 +357,12 @@ function FinishBookingDialog({ prefill, today, onClose, onCreated }: { prefill: 
         // Only a real Maps pin is saved — the inspector navigates to it.
         location_lat: pinOf(place)?.lat ?? null,
         location_lng: pinOf(place)?.lng ?? null,
+        location_url: mapsLink.trim() || null,
+        seller_phone: sellerPh || null,
         inspector_id: chosen?.id ?? null,
         // A lost reply on flaky data: pressing Create again is safe — the server
         // answers a repeat of the same booking with the one it already made.
-      }).catch(() => ({ ok: false as const, id: undefined, fpwWith: undefined, inspectorName: undefined, error: 'Could not reach the server. Check your connection and press Create again — it won’t make a second booking.' }))
+      }).catch(() => ({ ok: false as const, id: undefined, fpwWith: undefined, inspectorName: undefined, detailsSaved: undefined, error: 'Could not reach the server. Check your connection and press Create again — it won’t make a second booking.' }))
       if (!res.ok || !res.id) {
         // The pinned inspector is gone: show the fresh picture rather than book someone else.
         if (chosen) runCheck()
@@ -363,7 +377,7 @@ function FinishBookingDialog({ prefill, today, onClose, onCreated }: { prefill: 
           copied = false
         }
       }
-      setDone({ id: res.id, method, held, fpwWith: res.fpwWith ?? [], copied, total, deposit: method === 'deposit' ? dep : null, phone: ph, inspector: res.inspectorName ?? null })
+      setDone({ id: res.id, method, held, fpwWith: res.fpwWith ?? [], copied, total, deposit: method === 'deposit' ? dep : null, phone: ph, inspector: res.inspectorName ?? null, missing: res.detailsSaved === false ? ['the Google Maps link', 'the seller’s number'] : missing, detailsLost: res.detailsSaved === false })
       onCreated()
       router.refresh()
     })
@@ -469,7 +483,7 @@ function FinishBookingDialog({ prefill, today, onClose, onCreated }: { prefill: 
                   })}
                 </div>
                 {(method === 'online' || method === 'deposit') && (
-                  <p className="mt-2 text-[11.5px] leading-snug text-text-secondary">Seller number and exact pin are collected from the customer after they pay.</p>
+                  <p className="mt-2 text-[11.5px] leading-snug text-text-secondary">{missing.length ? `The customer is asked for ${missing.join(' and ')} after they pay — or add ${missing.length > 1 ? 'them' : 'it'} below if you already have ${missing.length > 1 ? 'them' : 'it'}.` : 'You’ve added the Google Maps link and the seller’s number — the customer just pays, with nothing else to fill in.'}</p>
                 )}
                 {method === 'deposit' && (
                   <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl bg-subtle px-4 py-2.5">
@@ -572,7 +586,7 @@ function FinishBookingDialog({ prefill, today, onClose, onCreated }: { prefill: 
                     )}
                   </Field>
                 </div>
-                <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_170px_minmax(0,1.1fr)]">
+                <div className="mt-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_170px]">
                   <Field label="Inspection location *">
                     {/* Known-area suggestions and Maps-pin confirmation, as in Quick availability. */}
                     <PlaceInput
@@ -597,6 +611,19 @@ function FinishBookingDialog({ prefill, today, onClose, onCreated }: { prefill: 
                       ))}
                     </select>
                   </Field>
+                </div>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <Field label="Exact Google Maps link (optional)" hint="If the customer already sent it.">
+                    <input value={mapsLink} onChange={(e) => setMapsLink(e.target.value)} inputMode="url" autoCapitalize="none" autoCorrect="off" placeholder="https://maps.app.goo.gl/…" className={INPUT} />
+                  </Field>
+                  <Field label="Seller’s number (optional)" hint="The seller or showroom the inspector calls.">
+                    <div className="flex items-center rounded-input border border-border bg-card focus-within:ring-2 focus-within:ring-chart-1/30">
+                      {!seller.trim().startsWith('+') && !seller.trim().startsWith('00') && <span className="pl-3 text-[13px] font-medium text-text-secondary">+971</span>}
+                      <input value={seller} onChange={(e) => setSeller(e.target.value)} inputMode="tel" placeholder="55 123 4567" className={cn(INPUT, 'border-0 focus:ring-0')} />
+                    </div>
+                  </Field>
+                </div>
+                <div className="mt-3 grid sm:max-w-[420px]">
                   <Field label="Timing">
                     <div role="radiogroup" aria-label="Timing" className="grid grid-cols-2 gap-0.5 rounded-[10px] bg-subtle p-[3px]">
                       {(Object.keys(TIMING_TEXT) as Timing[]).map((t) => (
@@ -795,7 +822,7 @@ function DonePanel({ done, onClose }: { done: Done; onClose: () => void }) {
   return (
     <div className="flex-1 space-y-4 overflow-y-auto px-5 py-6 sm:px-7">
       <div className="flex items-center gap-3">
-        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-chart-positive text-white">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-chart-positive text-white">
           <Check size={18} strokeWidth={3} />
         </span>
         <div>
@@ -814,13 +841,16 @@ function DonePanel({ done, onClose }: { done: Done; onClose: () => void }) {
           </p>
         </div>
       </div>
+      {done.detailsLost && (
+        <p className="rounded-input border border-fail/30 bg-fail-muted px-3 py-2 text-sm text-fail">The booking is made, but the Maps link and seller’s number didn’t save — add them again in Open booking, or the customer will be asked after paying.</p>
+      )}
       {done.held && (
         <div className="space-y-2 rounded-xl border border-chart-2/50 bg-chart-2/[0.06] p-4">
           <p className="text-[12px] font-semibold text-text-secondary">
             {linked ? (done.method === 'deposit' ? `Deposit link · ${aedText(done.deposit)} now` : 'Customer payment link') : 'Bank transfer reference'}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <code className="min-w-0 flex-1 break-all rounded-lg bg-subtle px-3 py-2 text-[12.5px] text-text-primary">{linked ? link : done.id}</code>
+            <code className="w-full min-w-0 break-all sm:w-auto sm:flex-1 rounded-lg bg-subtle px-3 py-2 text-[12.5px] text-text-primary">{linked ? link : done.id}</code>
             {linked && (
               <button
                 type="button"
@@ -849,7 +879,7 @@ function DonePanel({ done, onClose }: { done: Done; onClose: () => void }) {
               {/* What the customer does on that page, in order — staff know what to expect back. */}
               <p className="text-[12px] leading-snug text-text-secondary">
                 <span className="font-semibold text-text-primary">1</span> · they pay <span className="px-1 text-text-muted">·</span>
-                <span className="font-semibold text-text-primary">2</span> · they send the exact pin and seller number
+                <span className="font-semibold text-text-primary">2</span> · {done.missing.length ? `they send ${done.missing.join(' and ')}` : 'booking confirmed — nothing else to fill in'}
               </p>
             </>
           )}

@@ -41,7 +41,8 @@ import { bookingsRole } from '@/lib/bookings-access'
 import { ACTIVE_STATUSES, runAutoDispatch } from '@/lib/schedule-data'
 import { noticeMessage } from '@/lib/customer-notices'
 import { guessEmirate } from '@/lib/dispatch'
-import { resolvePlace } from '@/lib/place-ai'
+import { pinFromLink, resolvePlace } from '@/lib/place-ai'
+import { mapsLinkIn } from '@/lib/maps-link'
 import { pointFor, type ResolvedPlace } from '@/lib/place-types'
 import { allowAiCall } from '@/lib/ai-rate-limit'
 import { linkReportToSession } from '@/lib/training'
@@ -57,6 +58,8 @@ export interface BookingActionResult {
   inspectorName?: string
   /** A new unpaid request on capacity other customers are waiting to pay for: they're First Paid Wins (names). */
   fpwWith?: string[]
+  /** createManualBooking: false = the booking was made but the seller's number / Maps link didn't save. */
+  detailsSaved?: boolean
   /** createReportFromBooking: a cash job — confirm collection before starting. */
   code?: 'CASH_GATE'
 }
@@ -323,6 +326,9 @@ export interface ManualBookingInput {
   timing_mode?: TimingMode | null
   location_lat?: number | null
   location_lng?: number | null
+  /** Already told to us: the exact Google Maps link and the seller's number. Both in → the customer isn't asked after paying. */
+  location_url?: string | null
+  seller_phone?: string | null
 }
 
 const MANUAL_PAYMENT_STATUSES: PaymentStatus[] = ['manual', 'paid', 'pending']
@@ -384,6 +390,14 @@ export async function createManualBooking(input: ManualBookingInput): Promise<Bo
   // Stripe takes no card payment under AED 2 — such a link could never be paid (Ronit's 1 AED test, 2026-11-28).
   if (method === 'online' && total > 0 && total < 2) return { ok: false, error: 'Card payment links start from AED 2 (Stripe’s minimum). Use bank transfer or cash for less.' }
   if (method === 'deposit' && deposit !== null && deposit < 2) return { ok: false, error: 'The deposit must be at least AED 2 — Stripe’s smallest card payment.' }
+  // What the customer already told us (optional). An exact Maps link also gives the schedule the real spot to plan drives from.
+  const typedLink = input.location_url?.trim() ?? ''
+  const mapsLink = mapsLinkIn(typedLink)
+  if (typedLink && !mapsLink) return { ok: false, error: 'That isn’t a Google Maps link — in Google Maps tap Share, then Copy link.' }
+  const sellerPhone = input.seller_phone?.trim().slice(0, 40) || null
+  if (sellerPhone && sellerPhone.replace(/\D/g, '').length < 7) return { ok: false, error: 'Check the seller’s number — it looks too short.' }
+  const pin = (mapsLink ? await pinFromLink(mapsLink).catch(() => null) : null) ?? (input.location_lat != null && input.location_lng != null ? { lat: input.location_lat, lng: input.location_lng } : null)
+  const locationUrl = mapsLink ?? (pin ? `https://www.google.com/maps?q=${pin.lat},${pin.lng}` : null)
   // No source picked: a lead logged in Marketing → Daily inquiries keeps its channel.
   const fromInquiry = input.customer_source ? null : await inquirySourceFor(input.customer_phone)
   const source = input.customer_source ?? fromInquiry?.source ?? null
@@ -399,8 +413,11 @@ export async function createManualBooking(input: ManualBookingInput): Promise<Bo
     emirate: input.emirate,
     distance_class: isLongDistance(input.emirate) ? 'long' : 'normal',
     address: input.address.trim(),
-    location_lat: input.location_lat ?? null,
-    location_lng: input.location_lng ?? null,
+    location_lat: pin?.lat ?? null,
+    location_lng: pin?.lng ?? null,
+    location_url: locationUrl,
+    seller_phone: sellerPhone,
+    details_submitted_at: locationUrl && sellerPhone ? new Date().toISOString() : null,
     parking_type: null,
     additional_notes: null,
     car_make: input.car_make.trim(),
@@ -446,8 +463,9 @@ export async function createManualBooking(input: ManualBookingInput): Promise<Bo
   if (!IS_DEMO) {
     const dup = await recentDuplicate(session.id, draft)
     if (dup) {
+      const detailsSaved = await saveGivenDetails(dup.id, sellerPhone, locationUrl)
       revalidateBooking(dup.id)
-      return { ok: true, id: dup.id, inspectorName: await nameOf(dup.hold_inspector ?? dup.assigned_inspector ?? null) }
+      return { ok: true, id: dup.id, detailsSaved, inspectorName: await nameOf(dup.hold_inspector ?? dup.assigned_inspector ?? null) }
     }
   }
 
@@ -487,11 +505,34 @@ export async function createManualBooking(input: ManualBookingInput): Promise<Bo
   }
   const booking = data as Booking | null
   if (!booking?.id) return { ok: false, error: 'Booking was not created.' }
+  const detailsSaved = await saveGivenDetails(booking.id, sellerPhone, locationUrl)
   // A confirmed job the engine couldn't place goes to Dispatch review straight away.
   if (!held && !assign) await runAutoDispatch().catch(() => null)
 
   revalidateBooking(booking.id)
-  return { ok: true, id: booking.id, inspectorName: await nameOf(holdInspector ?? assign), fpwWith }
+  return { ok: true, id: booking.id, inspectorName: await nameOf(holdInspector ?? assign), fpwWith, detailsSaved }
+}
+
+/**
+ * The seller's number / Maps link given while making the booking. Both together
+ * stamp details_submitted_at, so the payment page goes straight from paid to
+ * done. The caller has checked the session and that this is their new booking;
+ * an inspector can't update bookings under RLS, so it's written as the service role.
+ */
+async function saveGivenDetails(id: string, sellerPhone: string | null, locationUrl: string | null): Promise<boolean> {
+  if (!sellerPhone && !locationUrl) return true
+  const db = isServiceConfigured() ? createServiceClient() : await createClient()
+  const { error } = await db
+    .from('bookings')
+    .update({
+      ...(sellerPhone ? { seller_phone: sellerPhone } : {}),
+      ...(locationUrl ? { location_url: locationUrl } : {}),
+      ...(sellerPhone && locationUrl ? { details_submitted_at: new Date().toISOString() } : {}),
+    })
+    .eq('id', id)
+    .is('details_submitted_at', null)
+  if (error) console.error('[bookings] seller details not saved', { id, error: error.message })
+  return !error
 }
 
 const SOURCE_ATTRIBUTIONS: SourceAttribution[] = ['paid', 'organic', 'unsure']
@@ -994,6 +1035,8 @@ export async function saveBookingDetails(id: string, sellerPhone: string, locati
     const supabase = await createClient()
     const { error } = await supabase.rpc('admin_set_booking_details', { p_id: id, p_seller_phone: phone, p_location_url: url })
     if (error) return { ok: false, error: /admin_set_booking_details|schema cache/i.test(error.message) ? 'Apply migration 033 (payments) first.' : error.message }
+    // Only one of the two before payment: the customer is still asked for the other (the RPC counts a number alone as complete).
+    if (!phone || !url) await supabase.from('bookings').update({ details_submitted_at: null }).eq('id', id).is('paid_at', null)
   }
   revalidateBooking(id)
   return { ok: true }

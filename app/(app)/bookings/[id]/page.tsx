@@ -279,7 +279,7 @@ export default async function BookingDetailPage({
             {isAdmin && (
               <div className="mt-4 border-t border-border pt-4">
                 <p className="mb-2 text-[12.5px] text-text-secondary">
-                  {b.details_submitted_at ? 'Given after payment — correct it here if needed.' : 'Customers paying online give these after paying. Record them here for cash, bank and invoice bookings.'}
+                  {b.details_submitted_at ? 'Already given — correct it here if needed.' : 'Customers paying online are asked for whatever is missing after they pay. If you already have it, record it here.'}
                 </p>
                 <SellerDetailsEditor bookingId={b.id} sellerPhone={b.seller_phone ?? null} locationUrl={b.location_url ?? null} />
               </div>

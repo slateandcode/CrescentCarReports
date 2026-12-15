@@ -75,6 +75,8 @@ export function coordsIn(text: string): LatLng | null {
   } catch {
     // keep the raw text
   }
+  // "25.11,+55.19" — iPhone shares write the space as a plus.
+  s = s.replace(/\+/g, ' ')
   const patterns = [
     /!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/, // the place's own pin in a /maps/place/ link
     /[?&](?:q|query|ll|destination|daddr|center)=(?:loc:)?\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/,
@@ -132,6 +134,13 @@ async function expand(url: string): Promise<string | null> {
     }
   }
   return current
+}
+
+/** The exact point a Maps link names, or null when the link only names a place. */
+export async function pinFromLink(url: string): Promise<{ lat: number; lng: number } | null> {
+  const full = await expand(url)
+  const p = full ? coordsIn(full) : null
+  return p ? { lat: p[0], lng: p[1] } : null
 }
 
 /** A Maps link or coordinates anywhere in a customer's message (for the inquiry assistant). */
