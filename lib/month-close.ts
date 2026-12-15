@@ -89,6 +89,22 @@ const key = (area: CloseArea, month: string) => `${area}:${month}`
 export const MONTH_CLOSE_AVAILABLE = true
 
 const ymOf = (day: string) => day.slice(0, 7)
+
+/**
+ * Why `month` (YYYY-MM) can't be finalized yet, or null when it can. Finalizing
+ * freezes the figures, so a month still running would lose whatever comes later
+ * (a rent due on the 28th, the rest of the fuel), and an inspector couldn't
+ * record cash for the jobs left in it. Opens on the month's last day (Dubai),
+ * when the month-end tasks on Home are due.
+ */
+export function tooEarlyToFinalize(month: string): string | null {
+  const [y, m] = month.split('-').map(Number)
+  const last = new Date(Date.UTC(y, m, 0))
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dubai' }).format(new Date())
+  if (today >= last.toISOString().slice(0, 10)) return null
+  const part = (o: Intl.DateTimeFormatOptions) => last.toLocaleDateString('en-GB', { ...o, timeZone: 'UTC' })
+  return `${part({ month: 'long' })} isn’t over yet. You can finalize it from ${part({ day: 'numeric', month: 'long' })}.`
+}
 const needsMigration = (e: { code?: string; message?: string } | null) =>
   !!e && (e.code === '42P01' || e.code === 'PGRST202' || e.code === 'PGRST205' || e.code === '42883' || /does not exist|schema cache/i.test(e.message ?? ''))
 
@@ -180,6 +196,8 @@ export async function setMonthClose<A extends CloseArea>(
   snapshot: CloseSnapshots[A] | null = null,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!/^\d{4}-\d{2}$/.test(month)) return { ok: false, error: 'Bad month.' }
+  const early = finalized ? tooEarlyToFinalize(month) : null
+  if (early) return { ok: false, error: early }
   if (IS_DEMO) {
     const k = key(area, month)
     if (finalized) {

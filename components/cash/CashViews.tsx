@@ -38,12 +38,12 @@ interface Powers {
  * an id = the admin (v591: everyone's cash, read-only — his own card first,
  * and he can only mark his own jobs collected, like any inspector).
  */
-export function CashControlView({ book, today, close, closeAvailable, viewer = null }: { book: CashBook; today: string; close: MonthClose | null; closeAvailable: boolean; viewer?: string | null }) {
+export function CashControlView({ book, today, close, closeAvailable, tooEarly, viewer = null }: { book: CashBook; today: string; close: MonthClose | null; closeAvailable: boolean; tooEarly: string | null; viewer?: string | null }) {
   const t = book.totals
   const readOnly = viewer !== null
   const powers: Powers = { ceo: !readOnly, locked: Boolean(close), receiving: book.receiving, viewerId: viewer ?? '' }
   const people = readOnly ? [...book.people].sort((a, b) => Number(b.id === viewer) - Number(a.id === viewer)) : book.people
-  const blocker = closeAvailable ? finalizeBlocker(t) : 'Finalizing isn’t available yet.'
+  const blocker = closeAvailable ? (tooEarly ?? finalizeBlocker(t)) : 'Finalizing isn’t available yet.'
   const label = book.month.label
   const line = `Collected ${aedTile(t.collected)} · Received ${aedTile(t.received)} · Not received ${aedTile(t.shouldHave)}${t.short > 0 ? ` · Short ${aedTile(t.short)}` : ''}`
 

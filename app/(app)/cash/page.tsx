@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { requireUser } from '@/lib/auth'
 import { IS_DEMO } from '@/lib/env'
 import { dubaiToday, getCashBook, parseCashMonth } from '@/lib/cash'
-import { MONTH_CLOSE_AVAILABLE, getMonthClose } from '@/lib/month-close'
+import { MONTH_CLOSE_AVAILABLE, getMonthClose, tooEarlyToFinalize } from '@/lib/month-close'
 import { PageHeader, BTN_SECONDARY } from '@/components/business/PageHeader'
 import { CashMonthStepper } from '@/components/cash/CashParts'
 import { CashControlView, MyCashView } from '@/components/cash/CashViews'
@@ -38,7 +38,7 @@ export default async function CashPage({ searchParams }: { searchParams: Promise
       {overview ? (
         <>
           <PageHeader crumb="Business / Cash control" title="Cash control" description={`${label} · cash each person should have until ${book.ceoName} receives it.`} controls={stepper} />
-          <CashControlView book={book} today={today} close={close} closeAvailable={MONTH_CLOSE_AVAILABLE} viewer={ceo ? null : me} />
+          <CashControlView book={book} today={today} close={close} closeAvailable={MONTH_CLOSE_AVAILABLE} tooEarly={tooEarlyToFinalize(book.month.month)} viewer={ceo ? null : me} />
         </>
       ) : (
         <>

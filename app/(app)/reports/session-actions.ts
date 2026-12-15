@@ -46,6 +46,7 @@ const CASH_RPC_ERRORS: [string, string][] = [
   ['NOT_YET', 'Cash can only be confirmed on the inspection day.'],
   ['FORBIDDEN', 'Only the assigned inspector can confirm this cash.'],
   ['CANCELLED', 'This booking was cancelled.'],
+  ['MONTH_FINALIZED', 'This month’s cash is already finalized. Ask the CEO to reopen it, then try again.'],
 ]
 
 const openHref = (id: string, status: string | null | undefined) => (status === 'completed' ? `/reports/${id}/preview` : `/reports/${id}/edit`)

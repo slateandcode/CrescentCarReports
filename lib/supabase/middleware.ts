@@ -20,6 +20,16 @@ const HEARTBEAT_COOKIE = 'ccr_session_hb'
 /** Only re-read the profile for the inactivity/suspension check this often. */
 const HEARTBEAT_INTERVAL_MS = 10 * 60 * 1000 // 10 minutes
 
+/**
+ * When this session was signed in (ms), from the token's `amr` claim — it keeps
+ * the original sign-in time across token refreshes. 0 when the claim is missing.
+ */
+function signedInAt(amr: unknown): number {
+  if (!Array.isArray(amr)) return 0
+  const times = amr.map((m) => Number((m as { timestamp?: unknown } | null)?.timestamp)).filter(Number.isFinite)
+  return times.length ? Math.max(...times) * 1000 : 0
+}
+
 function isPublicPath(pathname: string): boolean {
   return PUBLIC_PREFIXES.some((p) => pathname === p || pathname.startsWith(p + '/'))
 }
@@ -109,7 +119,7 @@ function rememberAuthCookies(request: NextRequest, response: NextResponse) {
  * Runs on every app request. It:
  *   1. refreshes the Supabase session cookie,
  *   2. protects all non-public routes (redirect to /login when signed out),
- *   3. enforces the 14-day inactivity rule using last_activity_at,
+ *   3. enforces the 14-day inactivity rule using last_activity_at (or the sign-in, if later),
  *   4. lazily bumps last_activity_at (at most once/hour) for active users.
  */
 export async function updateSession(request: NextRequest) {
@@ -165,7 +175,8 @@ export async function updateSession(request: NextRequest) {
   // getClaims() still refreshes the session via getSession() under the hood, so
   // the cookie stays fresh exactly like getUser() did.
   const { data: claimsData } = await supabase.auth.getClaims()
-  const userId = (claimsData?.claims as { sub?: string } | undefined)?.sub
+  const claims = claimsData?.claims as { sub?: string; amr?: unknown } | undefined
+  const userId = claims?.sub
 
   const { pathname } = request.nextUrl
   const onPublic = isPublicPath(pathname)
@@ -203,7 +214,11 @@ export async function updateSession(request: NextRequest) {
         .maybeSingle()
 
       const last = profile?.last_activity_at ? new Date(profile.last_activity_at).getTime() : null
-      const inactive = last !== null && now - last > INACTIVITY_LIMIT_MS
+      // Signing in IS activity. last_activity_at is only written further down, so
+      // without this someone back after 14 days signed in and was thrown straight
+      // out again, every time, until the column was reset by hand.
+      const lastSeen = last === null ? null : Math.max(last, signedInAt(claims?.amr))
+      const inactive = lastSeen !== null && now - lastSeen > INACTIVITY_LIMIT_MS
       const suspended = profile?.status === 'suspended'
 
       if ((inactive || suspended) && !onPublic) {

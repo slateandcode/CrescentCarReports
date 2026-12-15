@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils'
 import { IS_DEMO } from '@/lib/env'
 import { loadPeriod } from '@/lib/overview'
 import { dubaiToday, getAlaanExtrasFor, getFinalizedCostMonths, getFirstOperatingMonth, getOperatingCostsPage } from '@/lib/operating-costs'
-import { getMonthClose } from '@/lib/month-close'
+import { getMonthClose, tooEarlyToFinalize } from '@/lib/month-close'
 import { getStaffMonth, getStaffRange } from '@/lib/payroll'
 import { PeriodControl } from '@/components/home/PeriodControl'
 import { BTN_SECONDARY, PageHeader } from '@/components/business/PageHeader'
@@ -255,6 +255,7 @@ export default async function OperatingCostsPage({ searchParams }: { searchParam
           monthLabel={period.label}
           finalizedAt={close?.finalizedAt ?? null}
           canAct={ceo}
+          tooEarly={tooEarlyToFinalize(monthYm)}
           summary={{
             fuel: fuelTotal,
             alaan: alaanTotal,

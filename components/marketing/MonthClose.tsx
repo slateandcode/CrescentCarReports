@@ -1,5 +1,5 @@
 import 'server-only'
-import { getMonthClose, type MonthClose } from '@/lib/month-close'
+import { getMonthClose, tooEarlyToFinalize, type MonthClose } from '@/lib/month-close'
 import type { Period } from '@/lib/overview'
 import { cn } from '@/lib/utils'
 import { aed } from './ui'
@@ -47,6 +47,7 @@ export async function MarketingCloseBar({ period, summary, ceo }: { period: Peri
   const ym = period.start.slice(0, 7)
   const label = monthName(ym)
   const close: MonthClose | null = await getMonthClose('marketing', ym)
+  const tooEarly = close ? null : tooEarlyToFinalize(ym)
   const total = summary.google + summary.tiktok + summary.meta + summary.other
   const line = `Google ${aed(summary.google || null)} · TikTok ${aed(summary.tiktok || null)} · Meta ${aed(summary.meta || null)} · Agency / other ${aed(summary.other || null)}`
   const when = close ? new Date(close.finalizedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Dubai' }) : null
@@ -82,6 +83,7 @@ export async function MarketingCloseBar({ period, summary, ceo }: { period: Peri
           month={ym}
           monthLabel={label}
           finalized={Boolean(close)}
+          tooEarly={tooEarly}
           confirmText={
             close
               ? `Reopen ${label} marketing? It goes back to Draft and its spend can be edited again.`

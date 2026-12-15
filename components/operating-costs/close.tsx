@@ -38,6 +38,7 @@ export function FinalizeBar({
   monthLabel,
   finalizedAt,
   canAct,
+  tooEarly,
   summary,
 }: {
   /** YYYY-MM */
@@ -45,6 +46,8 @@ export function FinalizeBar({
   monthLabel: string
   finalizedAt: string | null
   canAct: boolean
+  /** Why it can't be finalized yet (the month is still running); null = it can. */
+  tooEarly: string | null
   summary: CloseSummary
 }) {
   const router = useRouter()
@@ -78,12 +81,17 @@ export function FinalizeBar({
           {finalized
             ? `Finalized ${closedAt(finalizedAt)} · every cost for the month is locked.`
             : canAct
-              ? 'Changes save automatically. Finalize when month-end entry is complete.'
+              ? `Changes save automatically. ${tooEarly ?? 'Finalize when month-end entry is complete.'}`
               : 'Changes save automatically. The CEO finalizes the month.'}
         </p>
       </div>
       {canAct && (
-        <button type="button" onClick={() => setOpen(true)} className={cn(finalized ? BTN_SECONDARY : BTN_PRIMARY, 'w-full justify-center sm:w-auto')}>
+        <button
+          type="button"
+          disabled={!finalized && tooEarly !== null}
+          onClick={() => setOpen(true)}
+          className={cn(finalized || tooEarly ? BTN_SECONDARY : BTN_PRIMARY, 'w-full justify-center disabled:opacity-60 sm:w-auto')}
+        >
           {finalized ? 'Reopen month' : `Finalize ${monthLabel}`}
         </button>
       )}

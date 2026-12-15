@@ -9,7 +9,20 @@ import { setMarketingMonthClose } from '@/app/(app)/marketing/actions'
  * The CEO's Finalize / Reopen for a marketing month. Two taps — the first asks,
  * spelling out what the month's totals are and what locks; the second does it.
  */
-export function MonthCloseButton({ month, monthLabel, finalized, confirmText }: { month: string; monthLabel: string; finalized: boolean; confirmText: string }) {
+export function MonthCloseButton({
+  month,
+  monthLabel,
+  finalized,
+  tooEarly,
+  confirmText,
+}: {
+  month: string
+  monthLabel: string
+  finalized: boolean
+  /** Why it can't be finalized yet (the month is still running); null = it can. */
+  tooEarly: string | null
+  confirmText: string
+}) {
   const router = useRouter()
   const [asking, setAsking] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -26,10 +39,11 @@ export function MonthCloseButton({ month, monthLabel, finalized, confirmText }: 
   if (!asking)
     return (
       <div className="flex flex-col items-start gap-1 sm:items-end">
-        <button type="button" onClick={() => setAsking(true)} className={finalized ? 'btn-secondary px-4 text-[13.5px]' : 'btn-primary px-4 text-[13.5px]'}>
+        <button type="button" disabled={tooEarly !== null} onClick={() => setAsking(true)} className={finalized || tooEarly ? 'btn-secondary px-4 text-[13.5px]' : 'btn-primary px-4 text-[13.5px]'}>
           {finalized ? <LockOpen size={16} /> : <Lock size={16} />}
           {finalized ? 'Reopen month' : `Finalize ${monthLabel}`}
         </button>
+        {tooEarly && <p className="text-[12px] font-medium text-text-secondary sm:text-right">{tooEarly}</p>}
         {error && <p className="text-[12px] font-medium text-fail">{error}</p>}
       </div>
     )

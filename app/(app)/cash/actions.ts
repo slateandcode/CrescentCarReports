@@ -69,6 +69,7 @@ export async function markCashCollected(bookingId: string): Promise<CashResult> 
     if (m.includes('CANCELLED')) return { ok: false, error: 'This booking was cancelled.' }
     if (m.includes('NOT_FOUND')) return { ok: false, error: 'Unknown booking.' }
     if (m.includes('NOT_YET')) return { ok: false, error: 'This inspection hasn’t happened yet.' }
+    if (m.includes('MONTH_FINALIZED')) return { ok: false, error: 'This month’s cash is already finalized. Reopen it first.' }
     return { ok: false, error: 'Could not record the collection. Try again.' }
   }
   revalidateCash()
