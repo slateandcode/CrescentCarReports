@@ -256,25 +256,20 @@ export async function loadPeriod<T>(
   sp: { period?: string; m?: string },
   firstMonth: Promise<string | null>,
   load: (period: Period) => Promise<T>,
-  opts: PeriodOptions = {},
 ): Promise<[Period, T]> {
-  const guess = parsePeriod(sp, '1970-01', opts)
+  const guess = parsePeriod(sp, '1970-01')
   const [first, data] = await Promise.all([firstMonth, load(guess)])
-  const period = parsePeriod(sp, first, opts)
+  const period = parsePeriod(sp, first)
   return [period, period.start === guess.start && period.end === guess.end ? data : await load(period)]
 }
 
-export interface PeriodOptions {
-  /** The period kind when the URL names none — Month unless a page asks otherwise (the CEO's Home opens on Year, v456). */
-  defaultKind?: PeriodKind
-}
-
-export function parsePeriod(sp: { period?: string; m?: string }, min?: string | null, opts: PeriodOptions = {}): Period {
+/** With no period in the URL: the current month. */
+export function parsePeriod(sp: { period?: string; m?: string }, min?: string | null): Period {
   const now = dubaiMonth()
   const floor = min && idx(ym(min)) <= idx(now) ? ym(min) : now
   const kind: PeriodKind = ['month', 'quarter', 'year', 'all'].includes(sp.period ?? '')
     ? (sp.period as PeriodKind)
-    : (opts.defaultKind ?? 'month')
+    : 'month'
   let anchor = /^\d{4}-(0[1-9]|1[0-2])$/.test(sp.m ?? '') ? ym(sp.m!) : now
   // No browsing into the future.
   if (idx(anchor) > idx(now)) anchor = now

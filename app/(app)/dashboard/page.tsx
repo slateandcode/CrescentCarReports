@@ -28,7 +28,7 @@ export default async function DashboardPage({
   if (isCeo(session) && !previewing) {
     const firstName = profile.full_name.split(' ')[0]
     // The period floor, the overview and its money (P&L rules) all load in parallel.
-    // With no period in the URL the CEO's Home opens on the Year (v456); every other page keeps Month.
+    // With no period in the URL, Home opens on the current month like every other page (Ronit, 2026-12-15; it was Year, v456).
     // The lifetime-value tiles always read all time, whatever the period (all time reuses the period's money).
     const [[period, data], tasks] = await Promise.all([
       loadPeriod(
@@ -39,7 +39,6 @@ export default async function DashboardPage({
             const all = life ?? money
             return withLifetimeMoney(withHomeMoney(home, money), { revenue: all.current?.revenue ?? null, netProfit: all.current?.netProfit ?? null, pricedJobs: all.pricedJobs })
           }),
-        { defaultKind: 'year' },
       ),
       getCeoTasks(),
     ])
