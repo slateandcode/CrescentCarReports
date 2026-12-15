@@ -233,6 +233,34 @@ export async function getInspectorBookings(inspectorId: string): Promise<Booking
 }
 
 /**
+ * Today's booked jobs this person hasn't started a report for. "Choose a
+ * package" asks about them first: a report started there instead of from the
+ * booking made a second, walk-in job for the same car, so its price counted
+ * twice (found on live, 2026-12-15). A failed read returns none — it must never
+ * stop someone starting a report.
+ */
+export async function getUnstartedJobsToday(inspectorId: string): Promise<Booking[]> {
+  const today = dubaiToday()
+  const statuses = ['paid_new', 'time_confirmed', 'inspection_in_progress']
+  if (IS_DEMO) {
+    return (await demoAll())
+      .filter((b) => b.assigned_inspector === inspectorId && b.inspection_date === today && !b.report_id && statuses.includes(b.booking_status))
+      .sort((a, b) => a.slot_time.localeCompare(b.slot_time))
+  }
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from('bookings')
+    .select('*')
+    .eq('assigned_inspector', inspectorId)
+    .eq('inspection_date', today)
+    .is('report_id', null)
+    .in('booking_status', statuses)
+    .order('slot_time', { ascending: true })
+  if (error) console.error('[unstarted jobs] read failed', error.message)
+  return (data as Booking[]) ?? []
+}
+
+/**
  * Exact count of all bookings assigned to one inspector. getInspectorBookings
  * caps its list at 50 rows for rendering, so its length undercounts a busy
  * inspector — use this for the "Assigned jobs" stat instead.
