@@ -48,6 +48,7 @@ export function MonthBars({
   total,
   subtitle,
   footnote,
+  control,
   months,
   color,
   height = 200,
@@ -59,6 +60,8 @@ export function MonthBars({
   subtitle: string
   /** A quiet line under the chart (how a figure is worked out). */
   footnote?: string
+  /** A switch between two ways of reading the chart, under the header. */
+  control?: React.ReactNode
   months: BarMonth[]
   color: keyof typeof COLOR
   height?: number
@@ -81,7 +84,7 @@ export function MonthBars({
 
   return (
     <section className="min-w-0 rounded-card-lg border border-border bg-card p-5 sm:p-[22px]">
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+      <div className={cn(control ? 'mb-4' : 'mb-5', 'flex flex-wrap items-start justify-between gap-x-4 gap-y-1')}>
         <div>
           <h2 className="text-base font-semibold leading-tight text-text-primary">{title}</h2>
           <p className="mt-1 text-[12.5px] leading-tight text-text-secondary">{h ? h.title : subtitle}</p>
@@ -90,6 +93,7 @@ export function MonthBars({
           {h ? (h.value === null ? 'AED –' : aed(h.value)) : total === null ? 'AED –' : aed(total)}
         </p>
       </div>
+      {control}
 
       {empty ? (
         <p className="flex items-center justify-center rounded-xl border border-dashed border-border text-[13px] text-text-secondary" style={{ height }}>

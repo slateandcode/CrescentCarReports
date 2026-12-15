@@ -248,6 +248,8 @@ interface BookingRow {
   /** Migration 033: a deposit job's deposit (AED) and when its balance was paid. */
   deposit_aed?: number | null
   balance_paid_at?: string | null
+  /** When the payment (a deposit job: its deposit) came in. */
+  paid_at?: string | null
 }
 
 async function readBookings(): Promise<BookingRow[]> {
@@ -267,10 +269,11 @@ async function readBookings(): Promise<BookingRow[]> {
       cash_collected_at: b.cash_collected_at ?? null,
       deposit_aed: b.deposit_aed ?? null,
       balance_paid_at: b.balance_paid_at ?? null,
+      paid_at: b.paid_at ?? null,
     }))
   }
   const supabase = await createClient()
-  const base = 'id, inspection_date, package_id, total_price, amount_paid, payment_status, booking_status, report_id'
+  const base = 'id, inspection_date, package_id, total_price, amount_paid, payment_status, booking_status, report_id, paid_at'
   const read = (cols: string) =>
     fetchAll<BookingRow>(
       (from, to) =>
@@ -340,7 +343,47 @@ function bookingPackage(b: BookingRow): MixKey {
   return 'other'
 }
 
+/** Money received: what came in, on the Dubai day it came in. */
+interface Receipt {
+  date: string
+  amount: number
+}
+
+const DUBAI_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dubai' })
+
+/**
+ * When a booking's money came in (Home's Revenue chart "by payment date";
+ * Ronit, 2026-12-15: an inspection on the 15th paid on the 14th should show on
+ * the 14th, as Stripe does). Same amounts as the revenue above, placed on:
+ *  - card / bank transfer: the day it was paid (a job staff marked paid: the day they did);
+ *  - cash: the day it was collected;
+ *  - deposit: the deposit on its day, the balance on its own;
+ *  - invoice: the day the invoice was marked paid — not counted until then.
+ * A job paid before its inspection counts at once. Bookings from before paid_at
+ * was recorded fall back to the inspection day.
+ */
+function bookingReceipts(b: BookingRow, alphaReports: Set<string>, invoicePaidAt: Map<string, string | null>): Receipt[] {
+  if (b.booking_status === 'cancelled' || b.booking_status === 'pending_payment') return []
+  if ((b.report_id && alphaReports.has(b.report_id)) || isB2B(b.customer_source)) return []
+  const on = (at: string | null | undefined, amount: number): Receipt[] => (at && amount > 0 ? [{ date: DUBAI_DAY.format(new Date(at)), amount }] : [])
+  if (b.payment_method === 'invoice') return on((b.report_id && invoicePaidAt.get(b.report_id)) || null, bookingAmount(b))
+  if (b.payment_status !== 'paid' && b.payment_status !== 'manual') return []
+  if (b.payment_method === 'cash') return on(b.cash_collected_at, bookingAmount(b))
+  const amount = bookingAmount(b)
+  const first = b.paid_at ?? (b.inspection_date ? `${b.inspection_date}T12:00:00+04:00` : null)
+  if (b.payment_method === 'deposit' && b.balance_paid_at) {
+    const deposit = Math.min(amount, Number(b.deposit_aed ?? 0))
+    return [...on(first, deposit), ...on(b.balance_paid_at, round2(amount - deposit))]
+  }
+  return on(first, amount)
+}
+
 async function readRevenueJobs(today: string): Promise<RevenueJob[]> {
+  return (await readRevenue(today)).jobs
+}
+
+/** The revenue jobs (by inspection date) and the money received (by payment date), from one read. */
+async function readRevenue(today: string): Promise<{ jobs: RevenueJob[]; receipts: Receipt[] }> {
   // Core money reads: a failure throws to the error boundary (missing tables are handled inside).
   const [bookings, alphaJobs, batches, invoiced] = await Promise.all([
     readBookings(),
@@ -368,7 +411,17 @@ async function readRevenueJobs(today: string): Promise<RevenueJob[]> {
     const pkg: MixKey = l.packageType === 'premium' || l.packageType === 'comprehensive' ? 'premium' : l.packageType === 'standard' ? 'standard' : 'other'
     jobs.push({ date: l.date, amount: l.amount, pkg, source: 'other' })
   }
-  return jobs
+
+  const invoicePaidAt = new Map(invoiced.map((l) => [l.reportId, l.paidAt]))
+  const receipts = bookings.flatMap((b) => bookingReceipts(b, alphaReports, invoicePaidAt))
+  // B2B batches, whole, on the day they were marked paid (an invoice is read once per account: count it once).
+  for (const i of new Map(batches.map((x) => [x.id, x])).values()) {
+    if (i.kind !== 'customer' && i.status === 'paid' && i.paid_at) receipts.push({ date: DUBAI_DAY.format(new Date(i.paid_at)), amount: Number(i.total_aed) })
+  }
+  for (const l of invoiced) {
+    if (l.paidAt && !booked.has(l.reportId) && !alphaReports.has(l.reportId)) receipts.push({ date: DUBAI_DAY.format(new Date(l.paidAt)), amount: l.amount })
+  }
+  return { jobs, receipts }
 }
 
 // ── Lines ────────────────────────────────────────────────────────────────────
@@ -635,8 +688,8 @@ export async function getHomeMoney(period: Period) {
   const windowStart = `${months[0]}-01`
 
   const payFrom = earliest([windowStart, period.start, period.previous?.start ?? windowStart])
-  const [jobs, spend, op, opPrev, opYears, pay] = await Promise.all([
-    readRevenueJobs(today),
+  const [{ jobs, receipts }, spend, op, opPrev, opYears, pay] = await Promise.all([
+    readRevenue(today),
     getSpend(earliest([windowStart, period.start, period.previous?.start ?? windowStart]), [period.end, nextMonthStart(last)].sort().reverse()[0]),
     getOperatingCostTotals(period.start, period.end),
     period.previous ? getOperatingCostTotals(period.previous.start, period.previous.end) : Promise.resolve(null),
@@ -670,6 +723,7 @@ export async function getHomeMoney(period: Period) {
   const days = buckets.length > 0 && buckets[0].key.length === 10
   const elapsed = days ? Math.max(1, buckets.filter((b) => !b.future).length) : 1
   const costPerDay = days && hasMoney(current) ? current.totalCosts / elapsed : 0
+  const receivedIn = (start: string | null, end: string) => round2(receipts.filter((r) => inRange(r.date, start, end)).reduce((a, r) => a + r.amount, 0))
   const chart = buckets.map((b) => {
     if (b.future) return { key: b.key, revenue: null, netProfit: null }
     if (days) {
@@ -683,6 +737,8 @@ export async function getHomeMoney(period: Period) {
 
   return {
     chart,
+    /** Money received in the period, by payment date — the Revenue chart's other view. */
+    received: { total: receivedIn(period.start, period.end), byBucket: new Map(buckets.map((b) => [b.key, b.future ? null : receivedIn(b.start, b.end)])) },
     pricedJobs: jobs.filter((j) => inRange(j.date, period.start, period.end)).length,
     current: hasMoney(current) ? current : null,
     previous: previous && hasMoney(previous) ? previous : null,
@@ -698,7 +754,7 @@ export async function getHomeMoney(period: Period) {
 export function withHomeMoney(home: HomeOverview, money: Awaited<ReturnType<typeof getHomeMoney>>): HomeOverview {
   const byMonth = new Map(money.months.map((m) => [m.key, m.lines]))
   const byBucket = new Map(money.chart.map((c) => [c.key, c]))
-  const merged = home.chart.map((p) => ({ ...p, revenue: byBucket.get(p.key)?.revenue ?? null, netProfit: byBucket.get(p.key)?.netProfit ?? null }))
+  const merged = home.chart.map((p) => ({ ...p, revenue: byBucket.get(p.key)?.revenue ?? null, netProfit: byBucket.get(p.key)?.netProfit ?? null, received: money.received.byBucket.get(p.key) ?? null }))
   // All time: start the bars at the first year with anything in it.
   const firstUsed = merged.findIndex((p) => p.customerCars + p.alphaCars > 0 || p.revenue !== null || p.netProfit !== null)
   const chart = home.chartUnit === 'year' && firstUsed > 0 ? merged.slice(firstUsed) : merged
@@ -720,6 +776,7 @@ export function withHomeMoney(home: HomeOverview, money: Awaited<ReturnType<type
     ...home,
     months,
     chart,
+    received: money.received.total,
     revenue: { value: cur?.revenue ?? null, previous: prev?.revenue ?? null, spark: spark((l) => l.revenue) },
     netProfit: { value: cur?.netProfit ?? null, previous: prev?.netProfit ?? null, spark: spark((l) => l.netProfit) },
     margin: { value: marginPct(cur), previous: marginPct(prev), spark: spark((l) => (l.margin === null ? null : l.margin * 100)) },

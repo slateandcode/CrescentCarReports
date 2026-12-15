@@ -90,6 +90,8 @@ export interface ChartPoint extends ChartBucket {
   alphaCars: number
   revenue: number | null
   netProfit: number | null
+  /** Money received, by payment date (lib/pnl.ts bookingReceipts); filled in by withHomeMoney. */
+  received?: number | null
 }
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10)
@@ -144,6 +146,8 @@ export interface HomeOverview {
   /** The period's chart bars (days / months / years) — see chartBuckets. */
   chart: ChartPoint[]
   chartUnit: ChartUnit
+  /** Money received in the period, by payment date; filled in by withHomeMoney. */
+  received?: number | null
   revenue: Metric
   netProfit: Metric
   margin: Metric

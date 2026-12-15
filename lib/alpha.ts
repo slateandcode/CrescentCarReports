@@ -703,14 +703,14 @@ export async function getCustomerJob(reportId: string): Promise<{ state: Custome
  * for the P&L, which counts the ones whose report has no booking as revenue.
  * Nothing extra is read until a customer invoice exists.
  */
-export async function getCustomerInvoiceLines(): Promise<{ reportId: string; date: string; amount: number; packageType: string | null }[]> {
+export async function getCustomerInvoiceLines(): Promise<{ reportId: string; date: string; amount: number; packageType: string | null; paidAt: string | null }[]> {
   const invoices = (await readInvoices()).filter(isCustomerInvoice)
   if (!invoices.length) return []
-  const ids = new Set(invoices.map((i) => i.id))
-  const items = (await readItems()).filter((i) => ids.has(i.invoice_id))
+  const invoiceOf = new Map(invoices.map((i) => [i.id, i]))
+  const items = (await readItems()).filter((i) => invoiceOf.has(i.invoice_id))
   const byId = new Map((await readReportsByIds(items.map((i) => i.report_id))).map((r) => [r.id, r]))
   return items.map((i) => {
     const r = byId.get(i.report_id)
-    return { reportId: i.report_id, date: r ? jobDate(r) : '', amount: i.amount_aed, packageType: r?.package_type ?? null }
+    return { reportId: i.report_id, date: r ? jobDate(r) : '', amount: i.amount_aed, packageType: r?.package_type ?? null, paidAt: invoiceOf.get(i.invoice_id)?.paid_at ?? null }
   })
 }

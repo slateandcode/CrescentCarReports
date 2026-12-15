@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils'
 import { periodHref } from '@/lib/period-href'
 import { PeriodControl } from './PeriodControl'
 import { MonthBars } from './MonthBars'
+import { RevenueBars } from './RevenueBars'
 import { TasksPanel } from './TasksPanel'
 import { StackedBars, Swatch, BG, type ChartColor } from './charts'
 
@@ -242,12 +243,11 @@ export function OwnerHome({ firstName, data, tasks }: { firstName: string; data:
 
       {/* Revenue and net profit across the period (client's two charts) */}
       <div className="grid gap-4 lg:grid-cols-2 lg:gap-5">
-        <MonthBars
-          title="Revenue"
-          total={data.revenue.value}
+        <RevenueBars
           subtitle={chartSub}
-          color="chart-1"
-          months={data.chart.map((p) => ({ key: p.key, label: p.label, title: p.title, value: p.revenue, active: true }))}
+          inspected={data.revenue.value}
+          received={data.received ?? null}
+          bars={data.chart.map((p) => ({ key: p.key, label: p.label, title: p.title, inspected: p.revenue, received: p.received ?? null }))}
         />
         <MonthBars
           title="Net profit"
