@@ -12,6 +12,8 @@
  * Pure functions, safe on the server and the client.
  */
 
+import { MORE_AREAS } from './uae-areas'
+
 export type LatLng = [number, number]
 
 /** A place: a free-text label, optionally with an exact pin. */
@@ -87,7 +89,12 @@ export const AREA_POINTS: Record<string, LatLng> = {
   'umm suqeim': [25.148, 55.21],
   'dubai festival city': [25.2218, 55.3524],
   meydan: [25.159, 55.297],
+  // Every other area we know, by emirate (lib/uae-areas.ts).
+  ...Object.assign({}, ...Object.values(MORE_AREAS)),
 }
+
+/** The emirate of each area in lib/uae-areas.ts (the table above is read by keywordRegion). */
+const REGION_OF_AREA = new Map(Object.entries(MORE_AREAS).flatMap(([region, areas]) => Object.keys(areas).map((k) => [k, region as Region] as const)))
 
 const GENERIC = new Set(['dubai', 'sharjah', 'ajman', 'umm al quwain', 'uaq', 'ras al khaimah', 'rak', 'abu dhabi', 'fujairah', 'al ain'])
 const KEYS_LONGEST_FIRST = Object.keys(AREA_POINTS).sort((a, b) => b.length - a.length)
@@ -102,7 +109,11 @@ export function areaKey(raw: string): string | null {
   const q = normalise(raw)
   if (!q.trim()) return null
   const hit = (k: string) => q.includes(` ${k} `)
-  return KEYS_LONGEST_FIRST.find((k) => !GENERIC.has(k) && hit(k)) ?? KEYS_LONGEST_FIRST.find(hit) ?? null
+  const known = KEYS_LONGEST_FIRST.find((k) => !GENERIC.has(k) && hit(k))
+  if (known) return known
+  // "Industrial Area 10, Sharjah": a numbered one we have no point for is still in the industrial area, not the city centre.
+  const industrial = q.match(/ industrial area \d+ (sharjah|ajman) /)
+  return industrial ? `industrial area ${industrial[1]}` : (KEYS_LONGEST_FIRST.find(hit) ?? null)
 }
 
 /** Display name for an area key ("al quoz" → "Al Quoz", "jvc" → "JVC"). */
@@ -167,7 +178,7 @@ const EMIRATE_REGION: Record<string, Region> = {
 export function regionOf(location: string): Region {
   const v = String(location || '').toLowerCase()
   const k = areaKey(v)
-  if (k && !GENERIC.has(k)) return keywordRegion(k)
+  if (k && !GENERIC.has(k)) return REGION_OF_AREA.get(k) ?? keywordRegion(k)
   const named = v.match(/\b(dubai|sharjah|ajman|umm al quwain|uaq|ras al khaimah|rak|abu dhabi|al ain|fujairah)\b/g)
   if (named?.length) return EMIRATE_REGION[named[named.length - 1]] ?? 'dubai'
   return keywordRegion(v)

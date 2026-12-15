@@ -7,7 +7,7 @@ import type { ResolvedPlace } from '@/lib/place-types'
 /**
  * Where is the car? (Bookings → Quick availability, and the inquiry assistant.)
  *
- * The scheduling engine estimates drive times from a table of ~60 known areas,
+ * The scheduling engine estimates drive times from a table of known areas (lib/travel.ts, lib/uae-areas.ts),
  * so anything else — a landmark, a building, a dealership, a street, Arabic, a
  * typo — used to fall back to a cautious 35-minute guess, and could land in
  * the wrong emirate (which changes the earliest start and the travel fee).
@@ -150,11 +150,19 @@ export function pinTextIn(message: string): string | null {
   return coordsIn(message) ? message : null
 }
 
+/**
+ * A bare pin is named after a known area only this close to its point. The
+ * table doesn't have them all, so further out the nearest one is often the wrong
+ * neighbourhood (a pin in Al Furjan read "Near Jumeirah Lake Towers", 3.8 km
+ * away — Ronit, 2026-12-15). The distance is still shown to staff (PlaceLine).
+ */
+const NAME_PIN_WITHIN_KM = 2
+
 function fromPin(p: LatLng, name: string | null): Omit<ResolvedPlace, 'input'> {
   const near = nearestArea(p)
   const region = near && near.km <= 8 ? regionOf(near.key) : nearestCentre(p)
   const emirate = REGION_EMIRATE[region]
-  const label = name ? withEmirate(name, emirate) : near ? `Near ${areaName(near.key)}, ${emirate}` : `Map pin, ${emirate}`
+  const label = name ? withEmirate(name, emirate) : near && near.km <= NAME_PIN_WITHIN_KM ? withEmirate(`Near ${areaName(near.key)}`, emirate) : `Map pin, ${emirate}`
   return { label, emirate, lat: p[0], lng: p[1], how: 'pin', precision: 'exact', near: near ? areaName(near.key) : null, nearKm: near?.km ?? null }
 }
 
