@@ -3,6 +3,7 @@ import { AREA_POINTS, areaKey, areaName, haversineKm, knownAreas, regionOf, type
 import { REGION_EMIRATE, groqJson } from '@/lib/booking-ai'
 import { sanitizeModelText } from '@/lib/groq'
 import type { ResolvedPlace } from '@/lib/place-types'
+import { AREA_OUTLINES } from '@/lib/area-outlines'
 
 /**
  * Where is the car? (Bookings → Quick availability, and the inquiry assistant.)
@@ -46,14 +47,38 @@ const clean = (s: string, max = 120) => sanitizeModelText(s).replace(/\s+/g, ' '
 /** "Arjan" + "Dubai" → "Arjan, Dubai" (unless the name already says the emirate). */
 const withEmirate = (name: string, emirate: string) => (name.toLowerCase().includes(emirate.toLowerCase()) ? name : `${name}, ${emirate}`)
 
-/** The nearest of our known areas (not an emirate centre). */
-function nearestArea(p: LatLng): { key: string; km: number } | null {
+/** Is the point inside the ring (lat, lng, lat, lng…)? */
+function inRing([lat, lng]: LatLng, r: number[]): boolean {
+  let inside = false
+  for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+    if (r[i] > lat !== r[j] > lat && lng < ((r[j + 1] - r[i + 1]) * (lat - r[i])) / (r[j] - r[i]) + r[i + 1]) inside = !inside
+  }
+  return inside
+}
+const ringSize = (r: number[]) => {
+  let s = 0
+  for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) s += (r[j + 1] - r[i + 1]) * (r[j] + r[i])
+  return Math.abs(s)
+}
+/** Smallest first, so Al Quoz Industrial Area 3 wins over a wider area around it. */
+const OUTLINES = Object.entries(AREA_OUTLINES)
+  .map(([key, rings]) => ({ key, rings, size: rings.reduce((n, r) => n + ringSize(r), 0) }))
+  .sort((a, b) => a.size - b.size)
+
+/**
+ * The known area the point is in (km 0), else the nearest one (not an emirate
+ * centre). An area without a border of its own (JLT) still wins over a wider
+ * one drawn around it when its middle point is within a kilometre.
+ */
+function nearestArea(p: LatLng): { key: string; km: number; inside?: true } | null {
   let best: { key: string; km: number } | null = null
   for (const [k, pt] of Object.entries(AREA_POINTS)) {
     if (EMIRATE_KEYS.has(k)) continue
     const km = haversineKm(p, pt)
     if (!best || km < best.km - 0.01 || (Math.abs(km - best.km) <= 0.01 && k.length > best.key.length)) best = { key: k, km }
   }
+  const within = OUTLINES.find((o) => o.rings.some((r) => inRing(p, r)))
+  if (within && !(best && best.km <= 1 && !AREA_OUTLINES[best.key])) return { key: within.key, km: 0, inside: true }
   return best ? { key: best.key, km: Math.round(best.km * 10) / 10 } : null
 }
 
@@ -151,7 +176,7 @@ export function pinTextIn(message: string): string | null {
 }
 
 /**
- * A bare pin is named after a known area only this close to its point. The
+ * A pin outside every area's border is named after one only this close. The
  * table doesn't have them all, so further out the nearest one is often the wrong
  * neighbourhood (a pin in Al Furjan read "Near Jumeirah Lake Towers", 3.8 km
  * away — Ronit, 2026-12-15). The distance is still shown to staff (PlaceLine).
@@ -162,7 +187,7 @@ function fromPin(p: LatLng, name: string | null): Omit<ResolvedPlace, 'input'> {
   const near = nearestArea(p)
   const region = near && near.km <= 8 ? regionOf(near.key) : nearestCentre(p)
   const emirate = REGION_EMIRATE[region]
-  const label = name ? withEmirate(name, emirate) : near && near.km <= NAME_PIN_WITHIN_KM ? withEmirate(`Near ${areaName(near.key)}`, emirate) : `Map pin, ${emirate}`
+  const label = name ? withEmirate(name, emirate) : near && near.km <= NAME_PIN_WITHIN_KM ? withEmirate(`${near.inside ? '' : 'Near '}${areaName(near.key)}`, emirate) : `Map pin, ${emirate}`
   return { label, emirate, lat: p[0], lng: p[1], how: 'pin', precision: 'exact', near: near ? areaName(near.key) : null, nearKm: near?.km ?? null }
 }
 
@@ -290,7 +315,7 @@ function fromMap(p: LatLng, name: string, region: Region, how: 'ai' | 'map'): Om
   const near = nearestArea(p)
   const nearName = near ? areaName(near.key) : null
   const sameEmirate = near && regionOf(near.key) === region
-  const nearText = nearName && sameEmirate && near.km >= 0.5 && near.km <= 3 && !name.toLowerCase().includes(nearName.toLowerCase()) ? `, near ${nearName}` : ''
+  const nearText = nearName && sameEmirate && (near.inside || near.km >= 0.5) && near.km <= 3 && !name.toLowerCase().includes(nearName.toLowerCase()) ? `, ${near.inside ? '' : 'near '}${nearName}` : ''
   return { label: withEmirate(`${name}${nearText}`, emirate), emirate, lat: p[0], lng: p[1], how, precision: 'close', near: nearName, nearKm: near?.km ?? null }
 }
 

@@ -14,6 +14,8 @@ import type { LatLng, Region } from './travel'
 export const MORE_AREAS: Partial<Record<Region, Record<string, LatLng>>> = {
   dubai: {
     'al furjan': [25.0267, 55.147],
+    // Its west side sits outside the map's border for Al Furjan, next to Discovery Gardens.
+    'al furjan west': [25.032, 55.139],
     'discovery gardens': [25.0383, 55.1457],
     arjan: [25.0603, 55.2355],
     'damac hills': [25.0264, 55.2512],
