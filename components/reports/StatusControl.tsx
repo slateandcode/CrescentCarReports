@@ -22,14 +22,17 @@ export const StrictStatus = createContext(false)
 export function StatusSegmentedControl({
   value,
   onChange,
+  options = STATUS_OPTIONS,
 }: {
   value?: ChecklistStatus
   onChange: (status: ChecklistStatus) => void
+  /** An issue the inspector added is Minor or Major, never a Pass. */
+  options?: readonly ChecklistStatus[]
 }) {
   const strict = useContext(StrictStatus)
   return (
-    <div className="grid grid-cols-3 gap-1.5">
-      {STATUS_OPTIONS.map((status) => {
+    <div className={cn('grid gap-1.5', options.length === 2 ? 'grid-cols-2' : 'grid-cols-3')}>
+      {options.map((status) => {
         // Default-pass (brief item 4): an untouched item shows Pass pre-selected —
         // except on a training report, where every check must be answered.
         const active = (strict ? value : (value ?? 'pass')) === status

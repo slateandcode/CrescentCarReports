@@ -5,6 +5,8 @@ import { IS_DEMO } from '@/lib/env'
 import { getMyDay, parseDay } from '@/lib/my-day'
 import { dubaiToday } from '@/lib/bookings-data'
 import { MyJobs } from '@/components/today/MyJobs'
+import { StartTrip } from '@/components/today/StartTrip'
+import { getTripContext } from '@/lib/trips'
 import { MyJobsDate } from '@/components/today/MyJobsDate'
 import { PageHeader, BTN_SECONDARY } from '@/components/business/PageHeader'
 
@@ -26,7 +28,12 @@ export default async function MyJobsPage({ searchParams }: { searchParams: Promi
 
   const person = previewing ? { id: 'demo-k', name: 'Khalid Rahman' } : { id: session.id, name: session.profile.full_name }
   const date = parseDay(sp.date)
-  const data = await getMyDay(person.id, { isManager: previewing || session.access === 'manager', date })
+  const isToday = !date || date === dubaiToday()
+  const [data, trip] = await Promise.all([
+    getMyDay(person.id, { isManager: previewing || session.access === 'manager', date }),
+    // The trip card never takes the page down with it.
+    isToday ? getTripContext(session.id).catch((e) => (console.error('[trips]', e), null)) : null,
+  ])
   return (
     <div className="space-y-5">
       <PageHeader
@@ -43,6 +50,7 @@ export default async function MyJobsPage({ searchParams }: { searchParams: Promi
           </>
         }
       />
+      {trip && <StartTrip trip={trip} />}
       <MyJobs data={data} holder={person.name} />
     </div>
   )

@@ -109,7 +109,7 @@ export function DailyLedger({
   const tiles = [
     { label: 'Jobs', value: String(jobs), note: showPay ? `${led} earned commission` : `${days.length} working day${days.length === 1 ? '' : 's'}` },
     ...(showPay ? [{ label: 'Commission', value: aed0(commission), note: 'Cars led as primary inspector' }] : []),
-    { label: 'Business km', value: km(totalKm), note: estKm > 0 ? `incl. ${km(estKm)} estimated` : 'From recorded travel' },
+    { label: 'Business km', value: km(totalKm), note: estKm > 0 ? `incl. ${km(estKm)} estimated` : 'From trips and the day’s jobs' },
     { label: 'Justified business fuel', value: aed0(allowance), note: allowanceNote },
     ...(showVariable ? [{ label: 'Variable cost', value: aed0(commission + allowance), note: 'Commission + justified fuel', strong: true }] : []),
   ]
@@ -206,7 +206,7 @@ export function DailyLedger({
                       {d.estimated && <Chip tone="gold">Estimated</Chip>}
                     </span>
                     <span className="mt-0.5 block truncate text-[11.5px] text-text-secondary">
-                      {d.cars.length} job{d.cars.length === 1 ? '' : 's'} · {d.legs.length ? `${d.legs.length} travel leg${d.legs.length === 1 ? '' : 's'}` : d.estimated ? 'no travel recorded' : 'no travel'}
+                      {d.cars.length} job{d.cars.length === 1 ? '' : 's'} · {d.legs.length ? `${d.legs.length} travel leg${d.legs.length === 1 ? '' : 's'}` : d.estimated ? 'route not known' : 'no travel'}
                       <span className="sm:hidden"> · {km(d.km)}</span>
                     </span>
                   </span>
@@ -266,7 +266,7 @@ export function DailyLedger({
                     {d.legs.length === 0 ? (
                       <p className="py-2 text-[12.5px] text-text-secondary">
                         {d.estimated
-                          ? `No travel recorded this day — estimated at ${FALLBACK_KM_PER_JOB} km per job.`
+                          ? `Route not known for this day — estimated at ${FALLBACK_KM_PER_JOB} km per job.`
                           : 'No company travel this day (a shadow job rides along with the lead inspector).'}
                       </p>
                     ) : (
@@ -282,7 +282,7 @@ export function DailyLedger({
                                 </span>
                                 <span className="block text-[11px] text-text-secondary">
                                   {l.type}
-                                  {l.source === 'manual' ? ' · km typed in' : ''}
+                                  {l.source === 'manual' ? ' · km typed in' : l.source === 'maps' ? ' · road distance' : ''}
                                 </span>
                               </span>
                               <span className="shrink-0 font-semibold text-text-primary tabular-nums">{km(l.km)}</span>

@@ -12,6 +12,8 @@ export type AdAttribution = 'paid' | 'organic' | 'unsure'
 export type ContactMethod = 'whatsapp' | 'call' | 'tiktok_dm' | 'instagram_dm'
 export type FollowUp = 'called' | 'no_answer' | 'prefers_whatsapp' | 'not_called_other'
 export type Outcome = 'open' | 'booked' | 'lost'
+/** How good a lead was (053); null = not rated yet. */
+export type LeadQuality = 'good' | 'low_intent' | 'irrelevant'
 export type LostReason = 'price' | 'timing' | 'booked_elsewhere' | 'no_reply' | 'other'
 /** 'creative' / 'other' (Creative / content, Other marketing) need migration 038. */
 export type SpendKind = 'ads' | 'agency_fee' | 'creative' | 'other'
@@ -32,6 +34,8 @@ export interface Inquiry {
   booking_id: string | null
   is_returning: boolean
   notes: string | null
+  /** Missing before migration 053. */
+  quality?: LeadQuality | null
   created_by: string | null
   created_at: string
   updated_at: string
@@ -56,6 +60,8 @@ export interface SpendCharge {
   amount_aed: number
   reference: string | null
   created_at: string
+  /** A half-month figure typed on the Ad spend screen (053), standing in for that half's bank charges. */
+  typed?: { as: 'admin' | 'ceo'; at: string }
 }
 
 /** An inquiry with its computed outcome (auto-booked via a paid booking). */
@@ -66,22 +72,9 @@ export interface InquiryView extends Inquiry {
   matched_booking: { id: string; total: number; counted: boolean } | null
   /** One booking credits ONE inquiry — the latest before it (last touch); false on the others. */
   credited: boolean
-  /** No call attempt and older than FOLLOW_UP_GRACE_MIN. */
-  needs_follow_up: boolean
   created_by_name: string | null
 }
 
-export const FOLLOW_UP_GRACE_MIN = 30
-
-/**
- * Call-back check (client mockup v456 saveInquiryV121: every non-phone inquiry
- * asks for its call follow-up). Every lead from a paid channel — Google, TikTok,
- * Meta — that came in on WhatsApp / a DM should get a phone call; a lead who
- * phoned in already counts as called. Referral / Other aren't tracked — add a
- * source here and every screen (quick add, list, "Needs follow-up", metrics) follows.
- */
-export const CALL_CHECK_SOURCES: Source[] = ['google', 'tiktok', 'meta']
-export const needsCallCheck = (source: Source, contact: ContactMethod) => CALL_CHECK_SOURCES.includes(source) && contact !== 'call'
 /** An inquiry = one phone per source per this many days; repeats update it. */
 export const DUPLICATE_WINDOW_DAYS = 30
 
@@ -99,30 +92,6 @@ export const AD_CHANNELS: { key: AdChannel; label: string; color: ChartColor; no
 ]
 export const SOCIAL: Source[] = ['tiktok', 'meta']
 
-/** Spend tab channels: the three ad channels plus Shared (costs not tied to one channel). */
-export const SPEND_CHANNELS: { key: SpendChannel; label: string; color: ChartColor; note: string }[] = [
-  ...AD_CHANNELS,
-  { key: 'shared', label: 'Shared', color: 'chart-6', note: 'Creative and other costs for every channel' },
-]
-
-export const SPEND_KIND_LABEL: Record<SpendKind, string> = {
-  ads: 'Ads',
-  agency_fee: 'Agency fee',
-  creative: 'Creative / content',
-  other: 'Other marketing',
-}
-/**
- * Charge types each spend channel can record (client mockup's "Add marketing
- * cost"). TikTok and Meta track paid ads only, as in the mockup's channel views;
- * Google adds its agency fee and other Google costs; Shared is never an ad charge.
- */
-export const SPEND_KINDS: Record<SpendChannel, SpendKind[]> = {
-  google: ['ads', 'agency_fee', 'creative', 'other'],
-  tiktok: ['ads'],
-  meta: ['ads'],
-  shared: ['creative', 'other'],
-}
-
 /**
  * Direct job costs the mockup adds to every inspection (v456 marketingSettings):
  * card processing on card / online payments, and Salik / parking / field extras
@@ -134,7 +103,7 @@ export const FIELD_EXTRAS_PER_CAR = 15
 export const ATTRIBUTION_LABEL: Record<AdAttribution, string> = { paid: 'Paid ad', organic: 'Organic', unsure: 'Not sure' }
 export const CONTACT_LABEL: Record<ContactMethod, string> = {
   whatsapp: 'WhatsApp',
-  call: 'Call',
+  call: 'Phone',
   tiktok_dm: 'TikTok DM',
   instagram_dm: 'Instagram DM',
 }
@@ -145,12 +114,12 @@ export const FOLLOW_UP_LABEL: Record<FollowUp, string> = {
   prefers_whatsapp: 'Not called (prefers WhatsApp)',
   not_called_other: 'Not called (other reason)',
 }
-export const FOLLOW_UP_COLOR: Record<FollowUp, ChartColor> = {
-  called: 'chart-positive',
-  no_answer: 'chart-5',
-  prefers_whatsapp: 'chart-7',
-  not_called_other: 'chart-6',
-}
+export const QUALITIES: { key: LeadQuality; label: string }[] = [
+  { key: 'good', label: 'Good' },
+  { key: 'low_intent', label: 'Low intent' },
+  { key: 'irrelevant', label: 'Irrelevant' },
+]
+export const QUALITY_LABEL = Object.fromEntries(QUALITIES.map((q) => [q.key, q.label])) as Record<LeadQuality, string>
 export const LOST_LABEL: Record<LostReason, string> = {
   price: 'Price',
   timing: 'Timing',

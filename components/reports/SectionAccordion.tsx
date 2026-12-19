@@ -1,16 +1,18 @@
 'use client'
 
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { OpenSignal } from './ReportSections'
 
-/** Collapsible section used for every block in the editor. */
+/** Collapsible section used for every block in the editor. Tapping its tab opens it again. */
 export function SectionAccordion({
   title,
   subtitle,
   icon,
   badge,
   defaultOpen = false,
+  anchor,
   children,
 }: {
   title: string
@@ -18,14 +20,23 @@ export function SectionAccordion({
   icon?: React.ReactNode
   badge?: React.ReactNode
   defaultOpen?: boolean
+  /** Where the editor's search lands for this block. */
+  anchor?: string
   children: React.ReactNode
 }) {
-  const [open, setOpen] = useState(defaultOpen)
+  const signal = useContext(OpenSignal)
+  const [seen, setSeen] = useState(signal)
+  const [open, setOpen] = useState(defaultOpen || signal > 0)
+  if (signal !== seen) {
+    setSeen(signal)
+    setOpen(true)
+  }
   return (
-    <section className="card-base overflow-hidden">
+    <section data-item={anchor} className="card-base overflow-hidden">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
         className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-card-hover"
       >
         {icon && <span className="text-accent">{icon}</span>}

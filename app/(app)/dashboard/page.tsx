@@ -5,6 +5,7 @@ import { getCeoTasks } from '@/lib/tasks-db'
 import { getHomeMoney, withHomeMoney } from '@/lib/pnl'
 import { getMyDay } from '@/lib/my-day'
 import { OwnerHome } from '@/components/home/OwnerHome'
+import { getTripContext } from '@/lib/trips'
 import { InspectorToday } from '@/components/today/InspectorToday'
 
 export const metadata = { title: 'Dashboard' }
@@ -49,12 +50,17 @@ export default async function DashboardPage({
 
   const person = previewing ? DEMO_INSPECTOR : { id, name: profile.full_name }
   // The manager (Khalid) follows up with customers on his own holds.
-  const data = await getMyDay(person.id, { isManager: previewing || session.access === 'manager' })
+  const [data, trip] = await Promise.all([
+    getMyDay(person.id, { isManager: previewing || session.access === 'manager' }),
+    // The trip card never takes the page down with it.
+    getTripContext(person.id).catch((e) => (console.error('[trips]', e), null)),
+  ])
   return (
     <InspectorToday
       firstName={person.name.split(' ')[0]}
       holder={person.name}
       data={data}
+      trip={trip}
       jobsHref={previewing ? '/my-jobs?as=inspector' : '/my-jobs'}
     />
   )

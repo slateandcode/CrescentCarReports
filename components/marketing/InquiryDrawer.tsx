@@ -6,11 +6,11 @@ import { useRouter } from 'next/navigation'
 import { Phone, X } from 'lucide-react'
 import { cn, normalizePhoneForWa } from '@/lib/utils'
 import { BG } from '@/components/home/charts'
-import { loadInquiry, logFollowUp, setInquiryOutcome, updateInquiryDetails } from '@/app/(app)/marketing/actions'
+import { Select } from '@/components/ui/Select'
+import { loadInquiry, setInquiryOutcome, updateInquiryDetails } from '@/app/(app)/marketing/actions'
 import {
   ATTRIBUTION_LABEL,
   CONTACT_LABEL,
-  FOLLOW_UP_COLOR,
   FOLLOW_UP_LABEL,
   LOST_LABEL,
   SOCIAL,
@@ -109,23 +109,6 @@ function Section({ title, right, children }: { title: string; right?: React.Reac
   )
 }
 
-function Select<T extends string>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange: (v: T) => void; label: string }) {
-  return (
-    <select
-      aria-label={label}
-      value={value}
-      onChange={(e) => onChange(e.target.value as T)}
-      className="max-w-[180px] cursor-pointer rounded-md bg-transparent py-0.5 text-right text-[13px] font-medium text-text-primary hover:bg-subtle focus:outline-none focus-visible:ring-2 focus-visible:ring-chart-1/30"
-    >
-      {options.map(([v, l]) => (
-        <option key={v} value={v}>
-          {l}
-        </option>
-      ))}
-    </select>
-  )
-}
-
 function DrawerBody({
   d,
   pending,
@@ -144,7 +127,6 @@ function DrawerBody({
   const i = d.inquiry
   const [notes, setNotes] = useState(i.notes ?? '')
   const [noteState, setNoteState] = useState<'idle' | 'saving' | 'saved'>('idle')
-  const [otherReason, setOtherReason] = useState<string | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const saveNotes = (v: string) => {
     setNotes(v)
@@ -156,7 +138,6 @@ function DrawerBody({
     }, 700)
   }
   const outcome = i.effective_outcome
-  const attempts = d.events.filter((e) => e.kind === 'follow_up').length
   const sc = sourceColor(i.source)
 
   return (
@@ -203,14 +184,15 @@ function DrawerBody({
         <Section title="Details">
           <dl className="space-y-2.5 text-[13px]">
             <Row k="Source">
-              <Select<Source> label="Source" value={i.source} options={SOURCES.map((s) => [s.key, s.label])} onChange={(v) => run(() => updateInquiryDetails(i.id, { source: v }))} />
+              <Select<Source> label="Source" className="w-[180px]" value={i.source} options={SOURCES.map((s) => ({ value: s.key, label: s.label }))} onChange={(v) => run(() => updateInquiryDetails(i.id, { source: v }))} />
             </Row>
             {SOCIAL.includes(i.source) && (
               <Row k="From an ad?">
                 <Select<AdAttribution>
                   label="From an ad?"
                   value={i.ad_attribution ?? 'unsure'}
-                  options={(Object.keys(ATTRIBUTION_LABEL) as AdAttribution[]).map((k) => [k, ATTRIBUTION_LABEL[k]])}
+                  className="w-[180px]"
+                  options={(Object.keys(ATTRIBUTION_LABEL) as AdAttribution[]).map((k) => ({ value: k, label: ATTRIBUTION_LABEL[k] }))}
                   onChange={(v) => run(() => updateInquiryDetails(i.id, { adAttribution: v }))}
                 />
               </Row>
@@ -219,70 +201,14 @@ function DrawerBody({
               <Select<ContactMethod>
                 label="Inquiry"
                 value={i.contact_method}
-                options={(Object.keys(CONTACT_LABEL) as ContactMethod[]).map((k) => [k, CONTACT_LABEL[k]])}
+                className="w-[180px]"
+                options={(Object.keys(CONTACT_LABEL) as ContactMethod[]).map((k) => ({ value: k, label: CONTACT_LABEL[k] }))}
                 onChange={(v) => run(() => updateInquiryDetails(i.id, { contactMethod: v }))}
               />
             </Row>
             <Row k="Logged by">{i.created_by_name ?? '–'}</Row>
             <Row k="Customer history">{i.is_returning ? 'Returning customer' : 'New — never inspected'}</Row>
           </dl>
-        </Section>
-
-        <Section title="Follow-up" right={<span className="text-xs font-medium text-text-secondary">{attempts} attempt{attempts === 1 ? '' : 's'}</span>}>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[12.5px] font-medium text-text-secondary">Log a call:</span>
-            {(['called', 'no_answer', 'prefers_whatsapp'] as FollowUp[]).map((k) => (
-              <button
-                key={k}
-                type="button"
-                disabled={pending}
-                onClick={() => run(() => logFollowUp(i.id, k))}
-                className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-[12.5px] font-medium text-text-primary hover:bg-subtle disabled:opacity-60"
-              >
-                <span className={cn('h-[7px] w-[7px] rounded-full', BG[FOLLOW_UP_COLOR[k]])} />
-                {FOLLOW_UP_LABEL[k]}
-              </button>
-            ))}
-            <button type="button" onClick={() => setOtherReason('')} className="inline-flex items-center gap-1.5 rounded-full border border-border px-3 py-1.5 text-[12.5px] font-medium text-text-primary hover:bg-subtle">
-              <span className="h-[7px] w-[7px] rounded-full bg-chart-6" /> Other…
-            </button>
-          </div>
-          {otherReason !== null && (
-            <form
-              className="flex gap-2"
-              onSubmit={(e) => {
-                e.preventDefault()
-                run(() => logFollowUp(i.id, 'not_called_other', otherReason))
-                setOtherReason(null)
-              }}
-            >
-              <input autoFocus value={otherReason} onChange={(e) => setOtherReason(e.target.value)} placeholder="Why not called?" className="input-base min-h-0 py-2 text-[13px]" />
-              <button type="submit" disabled={!otherReason.trim()} className="rounded-[10px] bg-chart-1 px-3 text-[12.5px] font-semibold text-card disabled:opacity-50">
-                Save
-              </button>
-            </form>
-          )}
-          <ol className="pt-1">
-            {d.events.map((e, idx) => (
-              <li key={e.id} className="flex gap-3">
-                <span className="flex flex-col items-center">
-                  <span className={cn('mt-1 h-2.5 w-2.5 rounded-full', e.kind === 'follow_up' && e.value ? BG[FOLLOW_UP_COLOR[e.value as FollowUp]] ?? 'bg-chart-6' : 'bg-chart-6')} />
-                  {idx < d.events.length - 1 && <span className="w-0.5 flex-1 bg-border" />}
-                </span>
-                <div className="flex-1 pb-3">
-                  <p className="flex text-[13px] font-semibold text-text-primary">
-                    {eventTitle(e)}
-                    <span className="ml-auto pl-2 text-xs font-medium text-text-secondary tabular-nums">{hm(e.at)}</span>
-                  </p>
-                  <p className="text-xs text-text-secondary">
-                    {e.note ? `“${e.note}” · ` : ''}
-                    {new Date(e.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'Asia/Dubai' })}
-                    {e.by_name ? ` · by ${e.by_name}` : ''}
-                  </p>
-                </div>
-              </li>
-            ))}
-          </ol>
         </Section>
 
         <Section title="Notes" right={<span className="text-[11px] text-text-muted">{noteState === 'saving' ? 'Saving…' : noteState === 'saved' ? 'Saved' : 'Saves automatically'}</span>}>
@@ -334,6 +260,30 @@ function DrawerBody({
               ? `Booked automatically — this phone paid for ${i.matched_booking.id}.`
               : '“Booked” is set automatically when this phone pays for a job — or use Create booking above.'}
           </p>
+        </Section>
+
+        <Section title="History">
+          <ol>
+            {d.events.map((e, idx) => (
+              <li key={e.id} className="flex gap-3">
+                <span className="flex flex-col items-center">
+                  <span className="mt-1 h-2.5 w-2.5 rounded-full bg-chart-6" />
+                  {idx < d.events.length - 1 && <span className="w-0.5 flex-1 bg-border" />}
+                </span>
+                <div className="flex-1 pb-3">
+                  <p className="flex text-[13px] font-semibold text-text-primary">
+                    {eventTitle(e)}
+                    <span className="ml-auto pl-2 text-xs font-medium text-text-secondary tabular-nums">{hm(e.at)}</span>
+                  </p>
+                  <p className="text-xs text-text-secondary">
+                    {e.note ? `“${e.note}” · ` : ''}
+                    {new Date(e.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'Asia/Dubai' })}
+                    {e.by_name ? ` · by ${e.by_name}` : ''}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ol>
         </Section>
       </div>
 

@@ -1,7 +1,9 @@
 import { format } from 'date-fns'
-import { ShieldCheck } from 'lucide-react'
+import Link from 'next/link'
+import { ChevronRight, ShieldCheck } from 'lucide-react'
 import { requireUser } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
+import { businessPagesFor } from '@/lib/business-pages'
 import { cn, isPast } from '@/lib/utils'
 import { IS_DEMO } from '@/lib/env'
 import { LogoutButton } from '@/components/auth/LogoutButton'
@@ -80,6 +82,25 @@ export default async function SettingsPage() {
           <ProfileForm profile={profile} />
         </div>
       </section>
+
+      {/* The admin's menu holds their daily work; these two stay a tap away. */}
+      {manager && (
+        <Section title="More pages">
+          <div className="overflow-hidden rounded-card-lg border border-border bg-card">
+            {businessPagesFor(access)
+              .filter((p) => p.href === '/operating-costs' || p.href === '/alpha')
+              .map((p, i) => (
+                <Link key={p.href} href={p.href} className={cn('flex items-center gap-3 px-5 py-4 transition-colors hover:bg-subtle', i > 0 && 'border-t border-border')}>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[15px] font-semibold text-text-primary">{p.label}</span>
+                    <span className="block text-[13px] text-text-muted">{p.sub}</span>
+                  </span>
+                  <ChevronRight size={18} className="text-text-muted" />
+                </Link>
+              ))}
+          </div>
+        </Section>
+      )}
 
       {isAdmin && <TeamMembers currentUserId={profile.id} />}
 

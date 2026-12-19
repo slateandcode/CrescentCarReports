@@ -15,8 +15,8 @@ export function ContributionBreakdown({ m, label, google, showPay = true }: { m:
     {
       title: google ? 'Google marketing' : 'Marketing',
       rows: [
-        { label: google ? 'Google Ads bank charges' : 'Ad spend', value: m.adSpend },
-        ...(google ? [{ label: 'Agency fee', value: m.agencyFee }] : []),
+        { label: google ? 'Google ad spend' : 'Ad spend', value: m.adSpend },
+        ...(google || m.agencyFee > 0 ? [{ label: 'Agency fee', value: m.agencyFee }] : []),
         ...(m.otherCosts ? [{ label: `Other ${label} costs`, sub: 'Creative / content, other marketing', value: m.otherCosts }] : []),
       ],
     },
@@ -26,7 +26,7 @@ export function ContributionBreakdown({ m, label, google, showPay = true }: { m:
         {
           label: showPay ? 'Fuel' : 'Fuel & inspector pay',
           sub: m.cars
-            ? `${num(m.km)} km${m.estimatedCars ? ` · ${m.estimatedCars} car${m.estimatedCars === 1 ? '' : 's'} without recorded travel at 90 km` : ' from report routes'} · ${per(m.fuel)}`
+            ? `${num(m.km)} km${m.estimatedCars ? ` · ${m.estimatedCars} car${m.estimatedCars === 1 ? '' : 's'} without a known route at 90 km` : ' from job routes'} · ${per(m.fuel)}`
             : 'Report routes × each car’s AED per km',
           value: showPay ? m.fuel : m.fuel + m.commission,
         },

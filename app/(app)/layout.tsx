@@ -14,10 +14,10 @@ import { NavigationProgress } from '@/components/shell/NavigationProgress'
  * Safe areas once the app runs full-screen (Add to Home Screen: viewport-fit=cover
  * + a black-translucent iOS status bar, app/layout.tsx). Every env() is 0 in a
  * normal browser tab, so this changes nothing there.
- *  - the sticky header grows by the status-bar height so its row clears it
+ *  - the header (sticky from tablets up) grows by the status-bar height so its row clears it
  *    (light theme paints that strip dark, so the white status text stays legible);
- *  - the report editor's bar, which sticks just below the 65px header, moves
- *    down with it;
+ *  - bars that stick below the 65px header (at the top of the screen on phones,
+ *    where the header scrolls away) move down with it;
  *  - landscape notches pad the sides.
  * Bottom bars already pad env(safe-area-inset-bottom) themselves.
  */
@@ -25,7 +25,8 @@ const SAFE_AREA_CSS = `
 .app-shell{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
 .app-shell>header{padding-top:env(safe-area-inset-top)}
 [data-theme="light"] .app-shell>header{background-image:linear-gradient(#0a0a0a,#0a0a0a);background-size:100% env(safe-area-inset-top);background-repeat:no-repeat}
-.app-shell [class~="top-[65px]"]{top:calc(65px + env(safe-area-inset-top))}
+@media (max-width:767px){.app-shell [class~="md:top-[65px]"]{top:env(safe-area-inset-top)}}
+@media (min-width:768px){.app-shell [class~="md:top-[65px]"]{top:calc(65px + env(safe-area-inset-top))}}
 `
 
 /**

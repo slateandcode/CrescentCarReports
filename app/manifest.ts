@@ -2,8 +2,8 @@ import type { MetadataRoute } from 'next'
 
 /**
  * Web app manifest (served at /manifest.webmanifest) so phones can "Add to Home
- * Screen" and open the app full-screen. Deliberately NO service worker / offline
- * cache: the installed app must always run the live code, never a stale copy.
+ * Screen" and open the app full-screen. Deliberately NO offline cache (public/sw.js only
+ * shows phone notifications): the installed app must always run the live code, never a stale copy.
  * Icons are the brand crescent on the dark theme (public/icons, app/apple-icon.png).
  */
 export default function manifest(): MetadataRoute.Manifest {

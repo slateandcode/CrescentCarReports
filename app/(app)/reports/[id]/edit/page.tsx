@@ -15,7 +15,7 @@ export default async function EditReportPage({ params }: { params: Promise<{ id:
   const { profile } = session
   const report = await getReportById(id)
   if (!report) notFound()
-  // The booking behind it (job context, source question, Travel card) — null for walk-in reports —
+  // The booking behind it (job context, source question) — null for walk-in reports —
   // and, when someone else opens it, the name of the inspector who wrote it.
   const other = report.inspector_id && report.inspector_id !== session.id ? report.inspector_id : null
   const [job, names] = await Promise.all([

@@ -355,6 +355,17 @@
     @apply mb-1.5 block text-xs font-semibold uppercase tracking-wide text-text-secondary;
   }
 
+  /* Money fields: no up/down arrows inside the box. */
+  .no-spinner {
+    appearance: textfield;
+    -moz-appearance: textfield;
+  }
+  .no-spinner::-webkit-inner-spin-button,
+  .no-spinner::-webkit-outer-spin-button {
+    appearance: none;
+    margin: 0;
+  }
+
   /* Primary action — gold fill, black ink. */
   .btn-primary {
     @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-input bg-accent px-5
@@ -387,6 +398,20 @@
   .scrollbar-hide::-webkit-scrollbar {
     display: none;
   }
+}
+
+/* Where the report builder's search landed (ReportEditor), for two seconds. */
+[data-item] {
+  scroll-margin-top: 96px;
+}
+@media (min-width: 768px) {
+  [data-item] {
+    scroll-margin-top: 160px;
+  }
+}
+[data-item].found {
+  border-radius: 14px;
+  box-shadow: 0 0 0 3px #ffc500;
 }
 
 /* ───────────────────────────────────────────────────────────────

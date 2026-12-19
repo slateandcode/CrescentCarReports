@@ -6,6 +6,8 @@ import { JobRow, NextJobCard, dayLabel, isDone } from './JobCard'
 import { RouteCard } from './RouteCard'
 import { PossibleJobs } from './PossibleJobs'
 import { TrainingCard } from './TrainingCard'
+import { StartTrip } from './StartTrip'
+import type { TripContext } from '@/lib/trip-types'
 import { LIST_PANEL, SectionHead } from './section'
 
 const aed = (n: number) => `AED ${Math.round(n).toLocaleString('en-AE')}`
@@ -23,7 +25,7 @@ function greeting(nowMinutes: number) {
  * ?as=inspector on links. A trainee gets no New report: their reports start
  * from the training inspection (/reports/new would dead-end).
  */
-export function InspectorToday({ firstName, holder, data, jobsHref = '/my-jobs' }: { firstName: string; holder: string; data: MyDay; jobsHref?: string }) {
+export function InspectorToday({ firstName, holder, data, trip = null, jobsHref = '/my-jobs' }: { firstName: string; holder: string; data: MyDay; trip?: TripContext | null; jobsHref?: string }) {
   const { today, tomorrow, nowMinutes } = data
   const todays = data.upcoming.filter((j) => j.date === today)
   const tomorrows = data.upcoming.filter((j) => j.date === tomorrow)
@@ -79,6 +81,8 @@ export function InspectorToday({ firstName, holder, data, jobsHref = '/my-jobs' 
           <p className="mx-auto mt-1 max-w-sm text-sm text-text-secondary">New jobs show up here as soon as they’re assigned to you.</p>
         </section>
       )}
+
+      {trip && <StartTrip trip={trip} />}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="min-w-0 space-y-6 lg:col-span-2">

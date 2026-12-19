@@ -5,12 +5,12 @@ import { estimateDrive } from './travel'
 
 /**
  * Travel legs (migration 034): each inspector's day as a chain of drives —
- * Home → Job 1 → Fuel → Job 2 → Home — captured inside the report after Start
- * report (v456). Fuel allowance = Σ leg km × the car's AED per km; Payroll
+ * Home → Job 1 → Fuel → Job 2 → Home — as inspectors recorded them in their
+ * reports until Dec 2026 (since then: the trips they start on My Jobs, lib/trips.ts, and the day's jobs, lib/auto-routes.ts). Fuel allowance = Σ leg km × the car's AED per km; Payroll
  * recovers Alaan spend above it. Server only.
  */
 
-export { LEG_TYPE_LABELS, NEXT_REASONS, type LegDirection, type LegType, type TravelLeg } from './travel-legs-types'
+export { LEG_TYPE_LABELS, type LegDirection, type LegType, type TravelLeg } from './travel-legs-types'
 import type { LegDirection, LegType, TravelLeg } from './travel-legs-types'
 
 const COLS = 'id, inspector_id, work_date, seq, direction, leg_type, from_label, from_lat, from_lng, to_label, to_lat, to_lng, distance_km, distance_source, override_reason, booking_id, report_id, next_booking_id'
@@ -29,7 +29,7 @@ export async function getTravelLegs(opts: { from: string; to: string; inspectorI
   const db = opts.service && isServiceConfigured() ? createServiceClient() : await createClient()
   let q = db.from('travel_legs').select(COLS).gte('work_date', opts.from).lte('work_date', opts.to)
   if (opts.inspectorId) q = q.eq('inspector_id', opts.inspectorId)
-  const { data, error } = await q.order('work_date').order('seq').limit(5000)
+  const { data, error } = await q.order('work_date').order('seq').order('created_at').limit(5000)
   // A missing table (034 not applied) reads as no legs; any other failure must not
   // silently turn into "no travel" (and so 90 km estimates) — it surfaces.
   assertRead('Travel legs', error)
@@ -66,14 +66,6 @@ export function dedupeChain(legs: TravelLeg[]): TravelLeg[] {
   return legs.map((l) => (l.direction === 'incoming' && l.booking_id && counted.has(key(l.inspector_id, l.booking_id)) && l.distance_km > 0 ? { ...l, distance_km: 0 } : l))
 }
 
-/** Is migration 034 applied (travel legs can be recorded)? Demo: yes. */
-export async function travelLegsReady(): Promise<boolean> {
-  if (IS_DEMO) return true
-  const db = isServiceConfigured() ? createServiceClient() : await createClient()
-  const { error } = await db.from('travel_legs').select('id').limit(1)
-  return !error
-}
-
 /** Work km per inspector (Σ legs). An inspector with no legs in the range is absent. */
 export function kmByInspector(legs: TravelLeg[]): Map<string, number> {
   const out = new Map<string, number>()
@@ -102,7 +94,7 @@ export function dayChain(legs: TravelLeg[]): string {
 
 // ── Preview data ────────────────────────────────────────────────────────────
 
-// v2: legs are per person on a job (a trainee records their own drive to a training inspection).
+// v2: legs are per person on a job (a trainee has their own drive to a training inspection).
 const g = globalThis as unknown as { __crescentTravelDemoV2?: TravelLeg[] }
 
 /**
@@ -170,13 +162,4 @@ function leg(inspector: string, date: string, seq: number, direction: LegDirecti
     report_id: null,
     next_booking_id: next,
   }
-}
-
-/** Preview: replace one person's incoming / outgoing legs on a job (the report's Travel card). */
-export async function demoSaveJobLegs(bookingId: string, inspectorId: string, next: TravelLeg[]): Promise<void> {
-  const legs = await demoLegs()
-  g.__crescentTravelDemoV2 = [
-    ...legs.filter((l) => !(l.booking_id === bookingId && l.inspector_id === inspectorId && (l.direction === 'incoming' || l.direction === 'outgoing'))),
-    ...next,
-  ]
 }

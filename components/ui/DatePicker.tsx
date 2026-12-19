@@ -37,6 +37,7 @@ export function DatePicker({
   label = 'Date',
   className,
   buttonClassName,
+  display,
 }: {
   value: string
   onChange: (v: string) => void
@@ -46,6 +47,8 @@ export function DatePicker({
   className?: string
   /** Extra classes for the field itself (e.g. a compact row's height). */
   buttonClassName?: string
+  /** Shown instead of the full date, without the calendar icon (the middle of a day stepper). */
+  display?: string
 }) {
   const [open, setOpen] = useState(false)
   // The month on screen and the keyboard-focused day.
@@ -154,8 +157,8 @@ export function DatePicker({
           buttonClassName,
         )}
       >
-        <CalendarDays size={15} className="shrink-0 text-text-muted" />
-        <span className="truncate">{formatDay(value)}</span>
+        {display === undefined && <CalendarDays size={15} className="shrink-0 text-text-muted" />}
+        <span className="truncate">{display ?? formatDay(value)}</span>
       </button>
 
       {open &&

@@ -1,32 +1,37 @@
 import Link from 'next/link'
-import { ArrowRight, Phone } from 'lucide-react'
+import { redirect } from 'next/navigation'
+import { ArrowRight } from 'lucide-react'
 import { isCeo, requireAdmin } from '@/lib/auth'
 import { loadPeriod } from '@/lib/overview'
-import { dubaiToday, getFirstMarketingMonth, getMarketingOverview, getInquiriesForDay, type ChannelMetrics } from '@/lib/marketing'
-import { AD_CHANNELS, CALL_CHECK_SOURCES } from '@/lib/marketing-types'
+import { dubaiToday, getFirstMarketingMonth, getInquiriesForDay, getMarketingOverview, getReportComments, type ChannelMetrics } from '@/lib/marketing'
+import { AD_CHANNELS } from '@/lib/marketing-types'
+import { dayLabel, lastDayOf, monthViewOf, viewDays, viewLong, viewShort } from '@/lib/marketing-halves'
 import { PeriodControl } from '@/components/home/PeriodControl'
 import { ChannelTrends } from '@/components/marketing/ChannelTrends'
 import { BG } from '@/components/home/charts'
 import { Card, MarketingHeader, Stat, StatGroup, aed, num, pct, profitTone, times } from '@/components/marketing/ui'
-import { MarketingCloseBar } from '@/components/marketing/MonthClose'
+import { DailyGraphs } from '@/components/marketing/DailyGraphs'
+import { HalvesTable } from '@/components/marketing/HalvesTable'
+import { MonthTabs } from '@/components/marketing/MonthTabs'
+import { MonthReportCard, PeriodReportCard } from '@/components/marketing/ReportCards'
 import { cn } from '@/lib/utils'
 
 export const metadata = { title: 'Overall summary · Marketing' }
 export const dynamic = 'force-dynamic'
 
 /**
- * Marketing "Overall summary" (client mockups v515 / v591): one card per ad channel
- * with every number side by side, the month-by-month channel trends (one small chart
- * per metric), then the blended performance of all channels as labelled figures.
+ * Marketing "Overall summary": one card per ad channel with every number side by side,
+ * the blended performance of all channels with its daily graphs, the month-by-month
+ * channel trends, the two halves next to each other and the PDF report. A month is read
+ * in halves, as on the channel pages. CEO only.
  */
 export default async function MarketingOverviewPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams
+  if (!isCeo(await requireAdmin())) redirect('/marketing/inquiries')
   const today = dubaiToday()
-  // Admin check, period floor and page data all load in one parallel round.
-  const [session, [period, data], todays] = await Promise.all([
-    requireAdmin(),
+  const [[period, data], todays] = await Promise.all([
     loadPeriod(sp, getFirstMarketingMonth(), (p) =>
-      getMarketingOverview({ start: p.start, end: p.end, previous: p.previous, year: Number(p.anchor.slice(0, 4)) }),
+      getMarketingOverview({ start: p.start, end: p.end, previous: p.previous, year: Number(p.anchor.slice(0, 4)) }, { jobs: p.kind === 'month', month: p.kind === 'month' }),
     ),
     getInquiriesForDay(today),
   ])
@@ -44,45 +49,83 @@ export default async function MarketingOverviewPage({ searchParams }: { searchPa
         ? undefined
         : [0, 1, 2].map((i) => `${year}-${String(qStart + i).padStart(2, '0')}`)
   const trendNote = period.kind === 'all' ? `${year} · all-time totals above` : period.kind === 'quarter' || period.kind === 'month' ? `${period.label} highlighted` : undefined
-  const a = data.all
-  const inqDelta = data.previousInquiries ? Math.round(((a.inquiries - data.previousInquiries) / data.previousInquiries) * 100) : null
+  const month = data.halves
+  const ym = (period.start ?? today).slice(0, 7)
+  const view = month ? monthViewOf(sp.view, ym, today) : 'end'
+  const days = viewDays(ym, view)
+  const { channels, all: a } = month ? month[view] : data
+  const range = month ? viewLong(ym, view) : period.label
+  const running = !!month && view !== 'mid' && today >= `${ym}-01` && today < `${ym}-${lastDayOf(ym)}`
+  const inView = (d: string) => d >= days.from && d < days.end
+  const missing = (line: 'ads_1' | 'ads_2') => (month ? AD_CHANNELS.filter((c) => month.spend[c.key][line].amount === null) : [])
+  const noFirst = view === 'h2' ? [] : missing('ads_1')
+  const noSecond = view === 'mid' ? [] : missing('ads_2')
+  const comments = month ? await getReportComments('all', ym, view) : null
+  const inqDelta = !month && data.previousInquiries ? Math.round(((a.inquiries - data.previousInquiries) / data.previousInquiries) * 100) : null
   const qs = period.kind === 'all' ? '?period=all' : `?period=${period.kind}&m=${period.anchor}`
 
   return (
     <div className="space-y-7">
-      <MarketingHeader active="overview" inquiriesToday={todays.length} period={period} controls={<PeriodControl period={period} basePath="/marketing" />} />
-
-      <MarketingCloseBar
+      <MarketingHeader
+        active="overview"
+        inquiriesToday={todays.length}
         period={period}
-        ceo={isCeo(session)}
-        summary={{ google: data.channels.google.adSpend, tiktok: data.channels.tiktok.adSpend, meta: data.channels.meta.adSpend, other: a.agencyFee + a.otherCosts }}
+        controls={<PeriodControl period={period} basePath={view === 'mid' || !month ? '/marketing' : `/marketing?view=${view}`} />}
       />
 
+      {month && (
+        <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
+          <div>
+            <h2 className="text-lg font-semibold text-text-primary">All channels</h2>
+            <p className="text-[12.5px] text-text-secondary">
+              Google + TikTok + Meta · {range}
+              {running && ` · up to ${dayLabel(today)}`}
+            </p>
+          </div>
+          <MonthTabs ym={ym} view={view} today={today} base={`/marketing${qs}`} label="Overall view" />
+        </div>
+      )}
+      {(noFirst.length > 0 || noSecond.length > 0) && (
+        <div className="space-y-1 rounded-card-lg border border-border bg-card px-4 py-3 text-[13px] font-medium text-attention">
+          {(
+            [
+              ['mid', noFirst],
+              ['h2', noSecond],
+            ] as const
+          ).map(
+            ([v, list]) =>
+              list.length > 0 && (
+                <p key={v}>
+                  Ad spend for {viewShort(ym, v)} is missing for {list.map((c) => c.label).join(', ')}. Profit leaves it out until you enter it on those pages.
+                </p>
+              ),
+          )}
+        </div>
+      )}
+
       <section>
-        <h2 className="mb-2 text-[12px] font-semibold uppercase tracking-[0.06em] text-text-secondary">Channel performance · {period.label}</h2>
+        <h2 className="mb-2 text-[12px] font-semibold uppercase tracking-[0.06em] text-text-secondary">Channel performance · {range}</h2>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 lg:gap-5">
           {AD_CHANNELS.map((c) => (
-            <ChannelCard key={c.key} channel={c} m={data.channels[c.key]} href={`/marketing/channel/${c.key}${qs}`} />
+            <ChannelCard key={c.key} channel={c} m={channels[c.key]} href={`/marketing/channel/${c.key}${qs}${view === 'mid' || !month ? '' : `&view=${view}`}`} />
           ))}
         </div>
       </section>
 
-      <ChannelTrends trends={data.trends} year={year} currentMonth={currentMonth} highlight={trendHighlight} note={trendNote} />
-
-      {/* v591 "Blended marketing performance": every channel together, each figure with how it's worked out. */}
+      {/* Every channel together, each figure with how it's worked out. */}
       <section className="space-y-5">
         <div>
           <h2 className="text-[15px] font-semibold text-text-primary">Blended marketing performance</h2>
-          <p className="mt-0.5 text-[12.5px] text-text-secondary">Google + TikTok + Meta · {period.label}</p>
+          <p className="mt-0.5 text-[12.5px] text-text-secondary">Google + TikTok + Meta · {range}</p>
         </div>
         <StatGroup title="Financial summary" cols={5}>
           <Stat label="Attributed revenue" value={aed(a.revenue || null)} note="Paid jobs from new customers" />
-          <Stat label="Total ad spend" value={aed(a.adSpend || null)} note="Google + TikTok + Meta bank charges" />
+          <Stat label="Total ad spend" value={aed(a.adSpend || null)} note="Google + TikTok + Meta" />
           <Stat label="Total agency fee" value={aed(a.agencyFee || null)} note={a.otherCosts ? `+ ${aed(a.otherCosts)} creative / other` : 'Google agency, this period'} />
           <Stat label="Total inspection cost" value={aed(a.cars ? a.inspectionCost : null)} note="Fuel + commission + card processing" />
           <Stat label="Contribution profit" value={aed(a.contribution)} tone={profitTone(a.contribution)} note="After marketing and direct job costs" />
         </StatGroup>
-        <StatGroup title="Sales funnel" cols={4}>
+        <StatGroup title="Sales funnel" cols={5}>
           <Stat
             label="Inquiries"
             value={num(a.inquiries)}
@@ -90,6 +133,7 @@ export default async function MarketingOverviewPage({ searchParams }: { searchPa
           />
           <Stat label="Customers acquired" value={num(a.customers)} />
           <Stat label="Cars inspected" value={num(a.cars)} />
+          <Stat label="Avg cars per customer" value={carsPer(a)} note="Cars ÷ customers" />
           <Stat label="Conversion rate" value={pct(a.conversion)} note="Inquiries → customers" />
         </StatGroup>
         <StatGroup title="Marketing efficiency" cols={3}>
@@ -103,11 +147,49 @@ export default async function MarketingOverviewPage({ searchParams }: { searchPa
           <Stat label="Avg inspection cost" value={aed(a.jobCostPerCar)} note="Fuel + commission + card processing" />
           <Stat label="Contribution profit / car" value={aed(a.contributionPerCar)} tone={profitTone(a.contributionPerCar)} note="Contribution profit ÷ cars inspected" />
         </StatGroup>
+        {month && (
+          <DailyGraphs
+            key={view}
+            from={days.from}
+            to={days.to}
+            today={today}
+            leads={data.leads.filter((l) => inView(l.date)).map((l) => l.date)}
+            jobs={data.jobs.filter((j) => inView(j.date)).map((j) => ({ date: j.date, revenue: j.revenue }))}
+          />
+        )}
       </section>
+
+      <ChannelTrends trends={data.trends} year={year} currentMonth={currentMonth} highlight={trendHighlight} note={trendNote} />
+
+      {month && view === 'end' && (
+        <HalvesTable
+          ym={ym}
+          h1={month.mid.all}
+          h2={month.h2.all}
+          total={a}
+          first={AD_CHANNELS.map((c) => month.spend[c.key].ads_1)}
+          second={AD_CHANNELS.map((c) => month.spend[c.key].ads_2)}
+          hint={`Enter the ${[noFirst.length > 0 && viewShort(ym, 'mid'), noSecond.length > 0 && viewShort(ym, 'h2')].filter(Boolean).join(' and ')} ad spend on each channel page to fill the blanks.`}
+        />
+      )}
+      {(period.kind === 'quarter' || period.kind === 'year') && period.start && (
+        <PeriodReportCard
+          key={`${period.kind}-${period.start}`}
+          who="all"
+          kind={period.kind}
+          year={Number(period.start.slice(0, 4))}
+          quarter={Math.floor((Number(period.start.slice(5, 7)) - 1) / 3) + 1}
+          today={today}
+        />
+      )}
+      {month && comments && (
+        <MonthReportCard key={`report-${ym}-${view}`} who="all" ym={ym} view={view} today={today} hasSpend={!noFirst.length && !noSecond.length} leads={0} comments={comments} />
+      )}
     </div>
   )
 }
 
+const carsPer = (m: ChannelMetrics) => (m.customers ? (m.cars / m.customers).toFixed(2) : '–')
 /** Ad spend per car inspected (mockup v456 "Ad spend / car"); null with no cars or no spend. */
 const adPerCar = (m: ChannelMetrics) => (m.cars && m.adSpend ? m.adSpend / m.cars : null)
 
@@ -116,12 +198,12 @@ const adPerCar = (m: ChannelMetrics) => (m.cars && m.adSpend ? m.adSpend / m.car
  * every number as a two-column sheet — volume, money, efficiency, then what's left.
  */
 function ChannelCard({ channel, m, href }: { channel: (typeof AD_CHANNELS)[number]; m: ChannelMetrics; href: string }) {
-  const f = m.followUp
   const cells: { label: string; value: string; tip?: string; tone?: 'fail' | 'positive' }[] = [
     { label: 'Tracked inquiries', value: num(m.inquiries) },
     { label: 'Conversion rate', value: pct(m.conversion), tip: 'Customers ÷ inquiries' },
     { label: 'Customers', value: num(m.customers) },
     { label: 'Cars inspected', value: num(m.cars) },
+    { label: 'Avg cars per customer', value: carsPer(m), tip: 'Cars inspected ÷ customers' },
     { label: 'Revenue', value: aed(m.revenue || null), tip: 'Paid jobs from the channel’s new customers' },
     { label: 'AOV', value: aed(m.aov), tip: 'Revenue ÷ cars inspected' },
     { label: 'CPL', value: aed(m.cpl), tip: 'Ad spend ÷ paid-ad inquiries' },
@@ -134,7 +216,6 @@ function ChannelCard({ channel, m, href }: { channel: (typeof AD_CHANNELS)[numbe
     { label: 'Contribution profit', value: aed(m.contribution), tone: profitTone(m.contribution), tip: 'After marketing, job costs and field extras' },
   ]
   const extra = [m.agencyFee ? `${aed(m.agencyFee)} agency` : null, m.otherCosts ? `${aed(m.otherCosts)} other` : null].filter(Boolean).join(' · ')
-  const callCheck = CALL_CHECK_SOURCES.includes(channel.key) && f.checkDue > 0
   return (
     <Card className="flex min-w-0 flex-col p-0 sm:p-0">
       <div className="px-5 pb-3.5 pt-4">
@@ -147,16 +228,11 @@ function ChannelCard({ channel, m, href }: { channel: (typeof AD_CHANNELS)[numbe
             Ad spend · {aed(m.adSpend || null)}
           </span>
         </div>
-        {/* Always two lines, so the three cards' figures line up row for row. */}
         <p className="mt-1.5 truncate text-[12px] tabular-nums text-text-secondary">{extra ? `+ ${extra}` : 'Ads only'}</p>
-        <p className="flex items-center gap-1 text-[12px] tabular-nums text-text-secondary">
-          <Phone size={11} className="shrink-0" />
-          {callCheck ? `${num(f.checkCalled)} of ${num(f.checkDue)} called back` : 'No call-backs due'}
-        </p>
       </div>
       <dl className="grid grid-cols-2 border-t border-border">
         {cells.map((c, i) => (
-          <div key={c.label} title={c.tip} className={cn('min-w-0 border-border px-5 py-2.5', i % 2 === 0 && 'border-r', i >= 2 && 'border-t')}>
+          <div key={c.label} title={c.tip} className={cn('min-w-0 border-border px-5 py-2.5', i === cells.length - 1 && i % 2 === 0 ? 'col-span-2' : i % 2 === 0 && 'border-r', i >= 2 && 'border-t')}>
             <dt className="truncate text-[12px] font-medium text-text-secondary">{c.label}</dt>
             <dd className={cn('text-[16px] font-semibold tabular-nums', c.tone === 'fail' ? 'text-fail' : c.tone === 'positive' ? 'text-chart-positive' : 'text-text-primary')}>
               {c.value}

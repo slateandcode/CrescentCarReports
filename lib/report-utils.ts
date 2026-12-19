@@ -16,6 +16,7 @@ import type {
 } from './report-types'
 import { getScoredSections, getSection, getTemplate, templateItemCount } from './report-templates'
 import { PAINT_SECTION_ID, PAINT_PANELS, generateAccidentComment } from './issues'
+import { evidencePhotos, itemsOf } from './report-items'
 
 // ─── Status normalisation (legacy → canonical) ─────────────────────────────
 
@@ -49,10 +50,15 @@ export function isIssue(status?: ChecklistStatus): boolean {
   return status === 'minor' || status === 'major'
 }
 
-/** Customer-facing comment for an item (auto-comment, falling back to notes). */
+/**
+ * Customer-facing comment for an item (auto-comment, falling back to notes). An
+ * issue the inspector added starts with its own title as the comment; left like
+ * that it says nothing more, so it isn't printed twice.
+ */
 export function itemComment(state?: ChecklistItemState | null): string {
   if (!state) return ''
-  return (state.comment ?? state.notes ?? '').trim()
+  const text = (state.comment ?? state.notes ?? '').trim()
+  return text === state.title?.trim() ? '' : text
 }
 
 /** Inspector custom note, only when distinct from the displayed comment. */
@@ -200,7 +206,9 @@ export function computeCounts(pkg: PackageType, checklist: ChecklistData): Repor
 
   for (const section of getScoredSections(pkg)) {
     const sectionState = checklist[section.id] ?? {}
-    for (const item of section.items) {
+    const items = itemsOf(section, sectionState)
+    counts.total += items.length - section.items.length
+    for (const item of items) {
       const status = effectiveStatus(sectionState[item.id]) // unset → 'pass'
       counts[status] += 1
       counts.completed += 1
@@ -265,7 +273,7 @@ function liveSectionStates(
   const def = sectionId ? getSection(sectionId) : undefined
   if (!def) return Object.values(sectionState)
   const out: ChecklistItemState[] = []
-  for (const item of def.items) {
+  for (const item of itemsOf(def, sectionState)) {
     const s = sectionState[item.id]
     if (s) out.push(s)
   }
@@ -313,7 +321,7 @@ export function sectionScores(pkg: PackageType, checklist: ChecklistData): Secti
   for (const section of getScoredSections(pkg)) {
     const sectionState = checklist[section.id] || {}
     let graded = 0
-    for (const item of section.items) {
+    for (const item of itemsOf(section, sectionState)) {
       // Default-pass: an untouched item counts as a graded Pass (effectiveStatus),
       // mirroring computeCounts/sectionCounts — so a legacy/unseeded report scores
       // coherently instead of reading "Not graded". Only an EXPLICIT 'na' is
@@ -386,7 +394,7 @@ export function deriveAutoFindings(
   for (const section of getScoredSections(pkg)) {
     const sectionState = checklist[section.id]
     if (!sectionState) continue
-    for (const item of section.items) {
+    for (const item of itemsOf(section, sectionState)) {
       const state = sectionState[item.id]
       if (itemStatus(state) === 'major') {
         findings.push({
@@ -397,8 +405,8 @@ export function deriveAutoFindings(
           section: section.title,
           auto: true,
           sourceItemId: `${section.id}:${item.id}`,
-          photo: state?.photos?.[0] ?? null,
-          photos: state?.photos ?? [],
+          photo: evidencePhotos(sectionState, item.id)[0] ?? null,
+          photos: evidencePhotos(sectionState, item.id),
         })
       }
     }
@@ -442,7 +450,7 @@ export function sectionCounts(
   const sectionState = checklist[sectionId] ?? {}
   const def = getSection(sectionId)
   if (def) {
-    for (const item of def.items) tally[effectiveStatus(sectionState[item.id])] += 1
+    for (const item of itemsOf(def, sectionState)) tally[effectiveStatus(sectionState[item.id])] += 1
   } else {
     // Non-library section (e.g. the paint map): tally only stored statuses.
     for (const state of Object.values(sectionState)) {

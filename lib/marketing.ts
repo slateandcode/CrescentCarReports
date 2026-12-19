@@ -3,12 +3,26 @@ import { createClient } from '@/lib/supabase/server'
 import { assertRead, fetchAll, isMissingSchema } from '@/lib/supabase/fetch-all'
 import { IS_DEMO } from '@/lib/env'
 import { getJobCosts, type JobCost } from '@/lib/marketing-costs'
-import { getCloseSnapshots, type MarketingSnapshot } from '@/lib/month-close'
+import { getCloseSnapshots, isFinalized } from '@/lib/month-close'
+import {
+  MONTH_VIEWS,
+  NO_COMMENTS,
+  SPEND_FROM,
+  dueDay,
+  lineOfDay,
+  nextMonth,
+  viewDays,
+  type HalfLine,
+  type HalfSpend,
+  type MonthView,
+  type ReportComments,
+  type ReportWho,
+  type SpendHalf,
+  type SpendLine,
+} from './marketing-halves'
 import {
   AD_CHANNELS,
   DUPLICATE_WINDOW_DAYS,
-  FOLLOW_UP_GRACE_MIN,
-  needsCallCheck,
   SOCIAL,
   normalizePhone,
   type AdAttribution,
@@ -17,6 +31,7 @@ import {
   type Inquiry,
   type InquiryEvent,
   type InquiryView,
+  type LeadQuality,
   type Source,
   type SpendCharge,
 } from './marketing-types'
@@ -317,19 +332,103 @@ async function readSpend(fromDay: string | null, toDay: string): Promise<SpendCh
   )
 }
 
-/** A month's spend as it stands now (YYYY-MM), for Finalize to freeze. */
-export async function captureMarketingSnapshot(month: string): Promise<MarketingSnapshot> {
-  const y = Number(month.slice(0, 4))
-  const m = Number(month.slice(5, 7))
-  const end = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`
-  const charges = structuredClone(await readLiveSpend(`${month}-01`, end))
-  const r2 = (n: number) => Math.round(n * 100) / 100
-  const ads = r2(sum(charges.filter((c) => c.kind === 'ads'), (c) => c.amount_aed))
-  const total = r2(sum(charges, (c) => c.amount_aed))
-  return { charges, ads, agency: r2(total - ads), total }
+/** One typed figure (migration 053): a half's ad spend, or Google's agency fee for the month. */
+interface TypedSpend {
+  month: string
+  channel: AdChannel
+  line: SpendLine
+  amount_aed: number
+  entered_as: 'admin' | 'ceo'
+  entered_at: string
 }
 
+/** Typed figures for the months touching [fromDay, toDay). None before 053. */
+async function readTyped(fromDay: string | null, toDay: string): Promise<TypedSpend[]> {
+  const first = fromDay ? `${fromDay.slice(0, 7)}-01` : null
+  if (IS_DEMO) {
+    const { demoState } = await import('./marketing-demo')
+    return demoState().typed.filter((t) => (first === null || t.month >= first) && t.month < toDay)
+  }
+  const supabase = await createClient()
+  let q = supabase.from('marketing_period_spend').select('month, channel, line, amount_aed, entered_as, entered_at').lt('month', toDay).order('month').limit(1000)
+  if (first) q = q.gte('month', first)
+  const { data, error } = await q
+  if (error && isMissingSchema(error)) return []
+  assertRead('Ad spend', error)
+  return ((data as TypedSpend[]) ?? []).map((t) => ({ ...t, amount_aed: Number(t.amount_aed) }))
+}
+
+/**
+ * Spend as every figure adds it up: the bank charges, with a typed half replacing
+ * that channel's ad charges in those days (and a typed agency fee that month's
+ * agency charges). A half nobody typed keeps its bank charges, so history stands.
+ */
 async function readLiveSpend(fromDay: string | null, toDay: string): Promise<SpendCharge[]> {
+  const [charges, typed] = await Promise.all([readCharges(fromDay, toDay), readTyped(fromDay, toDay)])
+  if (!typed.length) return charges
+  const key = (ym: string, channel: string, line: SpendLine) => `${ym}|${channel}|${line}`
+  const have = new Set(typed.map((t) => key(t.month.slice(0, 7), t.channel, t.line)))
+  const kept = charges.filter((c) => {
+    const ym = c.charge_date.slice(0, 7)
+    if (c.kind === 'ads') return !have.has(key(ym, c.channel, lineOfDay(c.charge_date)))
+    if (c.kind === 'agency_fee') return !have.has(key(ym, c.channel, 'agency_fee'))
+    return true
+  })
+  const asCharges = typed.map((t): SpendCharge => {
+    const ym = t.month.slice(0, 7)
+    return {
+      id: `typed:${ym}:${t.channel}:${t.line}`,
+      channel: t.channel,
+      kind: t.line === 'agency_fee' ? 'agency_fee' : 'ads',
+      charge_date: `${ym}-${t.line === 'ads_2' ? '16' : '01'}`,
+      amount_aed: t.amount_aed,
+      reference: null,
+      created_at: t.entered_at,
+      typed: { as: t.entered_as, at: t.entered_at },
+    }
+  })
+  return [...kept, ...asCharges.filter((c) => (fromDay === null || c.charge_date >= fromDay) && c.charge_date < toDay)].sort(
+    (a, b) => b.charge_date.localeCompare(a.charge_date) || b.created_at.localeCompare(a.created_at),
+  )
+}
+
+/** One month's ad spend per channel and half, as every total counts it. */
+function halvesOf(spend: SpendCharge[], ym: string, channel: AdChannel): Record<HalfLine, HalfSpend> {
+  const half = (line: HalfLine): HalfSpend => {
+    const own = spend.filter((c) => c.kind === 'ads' && c.channel === channel && c.charge_date.slice(0, 7) === ym && lineOfDay(c.charge_date) === line)
+    const typed = own.find((c) => c.typed)?.typed
+    // Before the typed figures began, a half without bank charges simply had no ads.
+    const none = ym < SPEND_FROM ? 0 : null
+    return { amount: own.length ? Math.round(sum(own, (c) => c.amount_aed) * 100) / 100 : none, typed: !!typed, as: typed?.as ?? null, at: typed?.at ?? null }
+  }
+  return { ads_1: half('ads_1'), ads_2: half('ads_2') }
+}
+
+/**
+ * Every half month since SPEND_FROM up to the one running now, oldest first: what's
+ * in, what's missing and when it's due. Feeds the admin's Ad spend tab, the menu's
+ * red dot and the daily phone reminder's wording. One small read per request.
+ */
+export const getSpendHalves = cache(async (): Promise<SpendHalf[]> => {
+  const now = dubaiToday().slice(0, 7)
+  if (now < SPEND_FROM) return []
+  const spend = await readSpend(`${SPEND_FROM}-01`, `${nextMonth(now)}-01`)
+  const out: SpendHalf[] = []
+  for (let ym = SPEND_FROM; ym <= now; ym = nextMonth(ym)) {
+    const locked = await isFinalized('marketing', ym)
+    const by = Object.fromEntries(AD_CHANNELS.map((c) => [c.key, halvesOf(spend, ym, c.key)])) as Record<AdChannel, Record<HalfLine, HalfSpend>>
+    for (const line of ['ads_1', 'ads_2'] as HalfLine[]) {
+      const amounts = { google: by.google[line], tiktok: by.tiktok[line], meta: by.meta[line] }
+      out.push({ ym, line, due: dueDay(ym, line), amounts, sent: Object.values(amounts).every((a) => a.amount !== null), locked })
+    }
+  }
+  return out
+})
+
+/** The halves whose ad spend should be in by now and isn't, oldest first. */
+export const dueHalves = (halves: SpendHalf[], today = dubaiToday()) => halves.filter((h) => !h.sent && !h.locked && h.due <= today)
+
+async function readCharges(fromDay: string | null, toDay: string): Promise<SpendCharge[]> {
   if (IS_DEMO) {
     const { demoState } = await import('./marketing-demo')
     return demoState()
@@ -371,7 +470,6 @@ function toViews(inquiries: InquiryRow[], jobs: MarketingJob[]): InquiryView[] {
   for (const b of jobs) if (b.phone) byPhone.set(b.phone, [...(byPhone.get(b.phone) ?? []), b])
   // Oldest first, so an inquiry matches the first booking it led to (ids are random refs).
   for (const list of byPhone.values()) list.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-  const now = Date.now()
   const out: InquiryView[] = inquiries.map(({ creator_name, ...i }) => {
     const explicit = i.booking_id ? byId.get(i.booking_id) : undefined
     // From the start of the inquiry's Dubai day: inquiries are often logged at
@@ -385,8 +483,6 @@ function toViews(inquiries: InquiryRow[], jobs: MarketingJob[]): InquiryView[] {
       effective_outcome: effective,
       matched_booking: match ? { id: match.id, total: match.revenue, counted: match.counted } : null,
       credited: true,
-      needs_follow_up:
-        needsCallCheck(i.source, i.contact_method) && i.follow_up === null && effective === 'open' && now - Date.parse(i.received_at) > FOLLOW_UP_GRACE_MIN * 60_000,
       created_by_name: creator_name,
     }
   })
@@ -400,10 +496,6 @@ function toViews(inquiries: InquiryRow[], jobs: MarketingJob[]): InquiryView[] {
   for (const v of out) if (v.matched_booking) v.credited = latest.get(v.matched_booking.id) === v
   return out
 }
-
-/** Money a set of credited, booked inquiries brought in (each booking once, only when the money is in). */
-const moneyOf = (booked: InquiryView[]) =>
-  [...new Map(booked.filter((i) => i.matched_booking?.counted).map((i) => [i.matched_booking!.id, i.matched_booking!.total])).values()]
 
 async function views(fromISO: string | null, toISO: string): Promise<InquiryView[]> {
   const [inq, jobs] = await Promise.all([readInquiries(fromISO, toISO), readJobs(fromISO)])
@@ -595,15 +687,6 @@ function attribute(jobs: MarketingJob[], views: InquiryView[]): ChannelJob[] {
 
 // ── Metrics ──────────────────────────────────────────────────────────────────
 
-export interface FollowUpBreakdown {
-  /** Every lead reached by phone (phoned in, or called back) — the funnel's middle step. */
-  called: number
-  /** Call-back check (needsCallCheck): WhatsApp / DM leads that should be called… */
-  checkDue: number
-  /** …and how many of them were. */
-  checkCalled: number
-}
-
 export interface ChannelMetrics {
   inquiries: number
   /** Inquiries that count towards paid CPL (social: 'Paid ad' only). */
@@ -613,8 +696,6 @@ export interface ChannelMetrics {
   /** …of them, paid-ad customers (CAC). */
   paidCustomers: number
   conversion: number | null
-  followUp: FollowUpBreakdown
-  reached: number | null
   adSpend: number
   agencyFee: number
   /** Creative / content and other marketing (038); "All channels" includes Shared. */
@@ -663,13 +744,6 @@ function metricsFor(inq: InquiryView[], jobs: ChannelJob[], spend: SpendCharge[]
   const adSpend = sum(spend.filter((s) => s.kind === 'ads'), (s) => s.amount_aed)
   const agencyFee = sum(spend.filter((s) => s.kind === 'agency_fee'), (s) => s.amount_aed)
   const otherCosts = sum(spend.filter((s) => s.kind === 'creative' || s.kind === 'other'), (s) => s.amount_aed)
-  const due = leads.filter((i) => needsCallCheck(i.source, i.contact_method))
-  const followUp: FollowUpBreakdown = {
-    called: leads.filter((i) => i.follow_up === 'called' || i.contact_method === 'call').length,
-    checkDue: due.length,
-    // Followed up = a call was made, answered or not (the client counts "Called (no answer)").
-    checkCalled: due.filter((i) => i.follow_up === 'called' || i.follow_up === 'no_answer').length,
-  }
   const cars = jobs.length
   const fuel = sum(jobs, (j) => j.cost?.fuel ?? 0)
   const commission = sum(jobs, (j) => j.cost?.commission ?? 0)
@@ -684,8 +758,6 @@ function metricsFor(inq: InquiryView[], jobs: ChannelJob[], spend: SpendCharge[]
     customers,
     paidCustomers,
     conversion: ratio(customers, leads.length),
-    followUp,
-    reached: ratio(followUp.called, leads.length),
     adSpend,
     agencyFee,
     otherCosts,
@@ -712,22 +784,101 @@ function metricsFor(inq: InquiryView[], jobs: ChannelJob[], spend: SpendCharge[]
 
 export type TrendMetric = 'spend' | 'inquiries' | 'customers' | 'cars' | 'conversion' | 'cac' | 'roas' | 'contribution'
 
-export interface MarketingOverview {
+/** Every channel over one stretch of days. */
+export interface WindowMetrics {
   channels: Record<AdChannel, ChannelMetrics>
   /** Blended: every channel, plus Shared costs in otherCosts / contribution. */
   all: ChannelMetrics
-  /** Shared marketing costs in the period (part of all.otherCosts). */
-  sharedCosts: number
+}
+
+/** One month in half months: 1–15, 16–end and the full month, with what was entered. */
+export interface MonthHalves extends Record<MonthView, WindowMetrics> {
+  ym: string
+  spend: Record<AdChannel, Record<HalfLine, HalfSpend>>
+}
+
+export interface MarketingOverview extends WindowMetrics {
   /** Inquiries (all channels, excl. returning) in the previous period, for the delta. */
   previousInquiries: number | null
   /** trends[metric][channel] = 12 monthly values for `trendYear` (null = no data / future). */
   trends: Record<TrendMetric, Record<AdChannel, (number | null)[]>>
   trendYear: number
+  /** With `{ month }`: that month split into its halves. */
+  halves: MonthHalves | null
+  /** New leads in the period (returning customers left out): the day each came in, and its channel. */
+  leads: { date: string; channel: AdChannel }[]
   /**
-   * With `{ jobs: true }`: every job from a new customer in the period (paid or
-   * not yet), oldest first, with its cost and report reference.
+   * With `{ jobs: true }`: every counted job in the period — inspected, money in,
+   * from a new customer — oldest first, with its cost and report reference.
    */
   jobs: ChannelJob[]
+}
+
+const inRange = (d: string, s: string | null, e: string) => (s === null || d >= s) && d < e
+
+/**
+ * Inquiries, channel jobs (with their direct costs) and spend covering [from, to),
+ * read once — any window inside it is then worked out in memory.
+ */
+async function loadBooks(from: string | null, to: string) {
+  // Inquiries a little before the window too: a job early in the window can come from a lead logged just before it.
+  const inqFrom = from === null ? null : addDays(from, -90)
+  const [inqRows, jobs, spend] = await Promise.all([readInquiries(inqFrom === null ? null : dayStartISO(inqFrom), dayStartISO(to)), readJobs(null), readSpend(from, to)])
+  const inq = toViews(inqRows, jobs)
+  const today = dubaiToday()
+
+  const attributed = attribute(jobs, inq).filter((j) => !j.returning && inRange(j.date, from, to))
+  // Direct costs for every job inspected so far (fuel, commission, card fees, extras).
+  const costs = await getJobCosts(attributed.filter((j) => j.date <= today).map((j) => ({ id: j.id, date: j.date, inspectorId: j.inspectorId, cardPaid: j.counted ? j.cardPaid : 0 })))
+  for (const j of attributed) j.cost = costs.get(j.id) ?? null
+
+  const leadsIn = (s: string | null, e: string, ch?: AdChannel) => inq.filter((i) => inRange(dubaiDayOf(i.received_at), s, e) && (ch ? i.source === ch : isAdChannel(i.source)))
+  const jobsIn = (s: string | null, e: string, ch?: AdChannel) => attributed.filter((j) => j.counted && inRange(j.date, s, e) && (!ch || j.channel === ch))
+  /** `feeOf`: a half month carries half of that month's agency fee, whichever day it was charged. */
+  const pick = (s: string | null, e: string, ch?: AdChannel, feeOf?: string) => {
+    // A channel's own charges; the blended view adds Shared.
+    const own = spend.filter((x) => !ch || x.channel === ch)
+    return {
+      inq: leadsIn(s, e, ch),
+      jobs: jobsIn(s, e, ch),
+      spend: feeOf
+        ? [
+            ...own.filter((x) => x.kind !== 'agency_fee' && inRange(x.charge_date, s, e)),
+            ...own.filter((x) => x.kind === 'agency_fee' && x.charge_date.slice(0, 7) === feeOf).map((x) => ({ ...x, amount_aed: x.amount_aed / 2 })),
+          ]
+        : own.filter((x) => inRange(x.charge_date, s, e)),
+    }
+  }
+  const channelIn = (s: string | null, e: string, ch: AdChannel, feeOf?: string) => {
+    const p = pick(s, e, ch, feeOf)
+    return metricsFor(p.inq, p.jobs, p.spend, SOCIAL.includes(ch))
+  }
+  const windowOf = (s: string | null, e: string, feeOf?: string): WindowMetrics => {
+    const channels = Object.fromEntries(AD_CHANNELS.map(({ key }) => [key, channelIn(s, e, key, feeOf)])) as Record<AdChannel, ChannelMetrics>
+    const p = pick(s, e, undefined, feeOf)
+    const all = metricsFor(p.inq, p.jobs, p.spend, false)
+    // Blended paid figures: social channels only count paid-ad leads.
+    all.paidInquiries = AD_CHANNELS.reduce((a, c) => a + channels[c.key].paidInquiries, 0)
+    all.paidCustomers = AD_CHANNELS.reduce((a, c) => a + channels[c.key].paidCustomers, 0)
+    all.cpl = all.adSpend > 0 ? ratio(all.adSpend, all.paidInquiries) : null
+    all.cac = all.adSpend > 0 ? ratio(all.adSpend, all.paidCustomers) : null
+    // ROAS too: organic revenue isn't returned by ad spend.
+    all.adRevenue = AD_CHANNELS.reduce((a, c) => a + channels[c.key].adRevenue, 0)
+    all.roas = ratio(all.adRevenue, all.adSpend)
+    all.roasInclAgency = ratio(all.adRevenue, all.adSpend + all.agencyFee)
+    return { channels, all }
+  }
+  const monthOf = (ym: string): MonthHalves => ({
+    ym,
+    ...(Object.fromEntries(
+      MONTH_VIEWS.map((v) => {
+        const d = viewDays(ym, v)
+        return [v, windowOf(d.from, d.end, v === 'end' ? undefined : ym)]
+      }),
+    ) as Record<MonthView, WindowMetrics>),
+    spend: Object.fromEntries(AD_CHANNELS.map((c) => [c.key, halvesOf(spend, ym, c.key)])) as MonthHalves['spend'],
+  })
+  return { today, leadsIn, jobsIn, channelIn, windowOf, monthOf }
 }
 
 export async function getMarketingOverview(
@@ -737,62 +888,24 @@ export async function getMarketingOverview(
     previous: { start: string; end: string } | null
     year: number
   },
-  opts: { jobs?: boolean } = {},
+  opts: { jobs?: boolean; month?: boolean } = {},
 ): Promise<MarketingOverview> {
   const yearStart = `${range.year}-01-01`
   const yearEnd = `${range.year + 1}-01-01`
   const from = range.start === null ? null : ([range.start, range.previous?.start, yearStart].filter((x): x is string => !!x).sort()[0] ?? null)
   const to = [range.end, yearEnd].sort().reverse()[0]
-  // Inquiries a little before the window too: a job early in the window can come from a lead logged just before it.
-  const inqFrom = from === null ? null : addDays(from, -90)
-  const [inqRows, jobs, spend] = await Promise.all([readInquiries(inqFrom === null ? null : dayStartISO(inqFrom), dayStartISO(to)), readJobs(null), readSpend(from, to)])
-  const inq = toViews(inqRows, jobs)
-  const today = dubaiToday()
-  const inRange = (d: string, s: string | null, e: string) => (s === null || d >= s) && d < e
+  const books = await loadBooks(from, to)
 
-  const attributed = attribute(jobs, inq).filter((j) => !j.returning && inRange(j.date, from, to))
-  // Direct costs for every job inspected so far (fuel, commission, card fees, extras).
-  const costs = await getJobCosts(attributed.filter((j) => j.date <= today).map((j) => ({ id: j.id, date: j.date, inspectorId: j.inspectorId, cardPaid: j.counted ? j.cardPaid : 0 })))
-  for (const j of attributed) j.cost = costs.get(j.id) ?? null
-
-  const dayOf = dubaiDayOf
-  const pick = (s: string | null, e: string, ch?: AdChannel) => ({
-    inq: inq.filter((i) => inRange(dayOf(i.received_at), s, e) && (ch ? i.source === ch : isAdChannel(i.source))),
-    jobs: attributed.filter((j) => j.counted && inRange(j.date, s, e) && (!ch || j.channel === ch)),
-    // A channel's own charges; the blended view adds Shared.
-    spend: spend.filter((x) => inRange(x.charge_date, s, e) && (!ch || x.channel === ch)),
-  })
-
-  const channels = Object.fromEntries(
-    AD_CHANNELS.map(({ key }) => {
-      const p = pick(range.start, range.end, key)
-      return [key, metricsFor(p.inq, p.jobs, p.spend, SOCIAL.includes(key))]
-    }),
-  ) as Record<AdChannel, ChannelMetrics>
-  const allP = pick(range.start, range.end)
-  const all = metricsFor(allP.inq, allP.jobs, allP.spend, false)
-  // Blended paid figures: social channels only count paid-ad leads.
-  all.paidInquiries = AD_CHANNELS.reduce((a, c) => a + channels[c.key].paidInquiries, 0)
-  all.paidCustomers = AD_CHANNELS.reduce((a, c) => a + channels[c.key].paidCustomers, 0)
-  all.cpl = all.adSpend > 0 ? ratio(all.adSpend, all.paidInquiries) : null
-  all.cac = all.adSpend > 0 ? ratio(all.adSpend, all.paidCustomers) : null
-  // ROAS too: organic revenue isn't returned by ad spend.
-  all.adRevenue = AD_CHANNELS.reduce((a, c) => a + channels[c.key].adRevenue, 0)
-  all.roas = ratio(all.adRevenue, all.adSpend)
-  all.roasInclAgency = ratio(all.adRevenue, all.adSpend + all.agencyFee)
-  const sharedCosts = sum(allP.spend.filter((s) => s.channel === 'shared'), (s) => s.amount_aed)
-
-  const previousInquiries = range.previous ? pick(range.previous.start, range.previous.end).inq.filter((i) => !i.is_returning).length : null
+  const previousInquiries = range.previous ? books.leadsIn(range.previous.start, range.previous.end).filter((i) => !i.is_returning).length : null
 
   const trends = {} as MarketingOverview['trends']
   for (const m of ['spend', 'inquiries', 'customers', 'cars', 'conversion', 'cac', 'roas', 'contribution'] as TrendMetric[]) trends[m] = { google: [], tiktok: [], meta: [] }
   for (let mo = 1; mo <= 12; mo++) {
     const s = `${range.year}-${String(mo).padStart(2, '0')}-01`
     const e = mo === 12 ? yearEnd : `${range.year}-${String(mo + 1).padStart(2, '0')}-01`
-    const future = s > today
+    const future = s > books.today
     for (const { key } of AD_CHANNELS) {
-      const p = pick(s, e, key)
-      const mt = metricsFor(p.inq, p.jobs, p.spend, SOCIAL.includes(key))
+      const mt = books.channelIn(s, e, key)
       const v = (x: number | null) => (future ? null : x)
       trends.spend[key].push(v(mt.adSpend))
       trends.inquiries[key].push(v(mt.inquiries))
@@ -806,175 +919,158 @@ export async function getMarketingOverview(
   }
 
   const periodJobs = opts.jobs
-    ? await withReportRefs(attributed.filter((j) => inRange(j.date, range.start, range.end)).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)))
+    ? await withReportRefs([...books.jobsIn(range.start, range.end)].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)))
     : []
-  return { channels, all, sharedCosts, previousInquiries, trends, trendYear: range.year, jobs: periodJobs }
-}
-
-/** Day tally for the Inquiries rail + tabs. */
-export function tallyDay(inq: InquiryView[]) {
-  const by = (s: Source) => inq.filter((i) => i.source === s).length
   return {
-    total: inq.length,
-    google: by('google'),
-    tiktok: by('tiktok'),
-    meta: by('meta'),
-    referral: by('referral'),
-    other: by('other'),
-    returning: inq.filter((i) => i.is_returning).length,
-    booked: inq.filter((i) => i.effective_outcome === 'booked').length,
-    open: inq.filter((i) => i.effective_outcome === 'open').length,
-    lost: inq.filter((i) => i.effective_outcome === 'lost').length,
-    needsFollowUp: inq.filter((i) => i.needs_follow_up).length,
+    ...books.windowOf(range.start, range.end),
+    previousInquiries,
+    trends,
+    trendYear: range.year,
+    halves: opts.month && range.start ? books.monthOf(range.start.slice(0, 7)) : null,
+    leads: books
+      .leadsIn(range.start, range.end)
+      .filter((i) => !i.is_returning)
+      .map((i) => ({ date: dubaiDayOf(i.received_at), channel: i.source as AdChannel })),
+    jobs: periodJobs,
   }
 }
 
-/** Lost reasons over the 30 days ending `day`. */
-export async function getLostReasons(day: string) {
-  const inq = await readInquiries(dayStartISO(addDays(day, -29)), dayStartISO(addDays(day, 1)))
-  const lost = inq.filter((i) => i.outcome === 'lost')
-  const count = (r: string) => lost.filter((i) => i.lost_reason === r).length
-  return { price: count('price'), timing: count('timing'), booked_elsewhere: count('booked_elsewhere'), no_reply: count('no_reply'), other: count('other') }
-}
+// ── Reports (PDF downloads) ──────────────────────────────────────────────────
 
-/** Weekly Google agency update (Mon–Sun week containing `day`): the week's leads and what they became. */
-export async function getWeeklyAgencyStats(day: string, channel: AdChannel = 'google') {
-  const d = new Date(`${day}T12:00:00+04:00`)
-  const monday = addDays(day, -((d.getUTCDay() + 6) % 7))
-  const end = addDays(monday, 7)
-  const inq = (await views(dayStartISO(monday), dayStartISO(end))).filter((i) => i.source === channel && !i.is_returning)
-  const booked = inq.filter((i) => i.effective_outcome === 'booked' && i.credited)
-  const money = moneyOf(booked)
-  const revenue = money.reduce((a, b) => a + b, 0)
-  return {
-    weekStart: monday,
-    weekEnd: addDays(end, -1),
-    leads: inq.length,
-    whatsapp: inq.filter((i) => i.contact_method === 'whatsapp').length,
-    phone: inq.filter((i) => i.contact_method === 'call').length,
-    customers: booked.length,
-    conversion: ratio(booked.length, inq.length),
-    revenue,
-    aov: ratio(revenue, money.length),
-  }
-}
-
-// ── Google: cars inspected this week (client mockup v285) ────────────────────
-
-export interface GoogleWeekCar {
-  bookingId: string
-  /** YYYY-MM-DD, the inspection day. */
+/** A line of a report's lead log. */
+export interface ReportLead {
   date: string
-  car: string
-  /** The report reference (CCR-…), when the booking is linked to its report. */
-  report: string | null
-  customer: string
-  pkg: string
-  inspector: string | null
+  phone: string
+  quality: LeadQuality | null
+  note: string
+  cars: number
   revenue: number
+  /** A paid car whose inquiry isn't in this period: listed so the totals match, not counted as a lead. */
+  jobOnly: boolean
 }
 
-interface LedgerBooking {
-  id: string
-  inspection_date: string
-  customer_name: string | null
-  customer_phone: string | null
-  car_year: string | number | null
-  car_make: string | null
-  car_model: string | null
-  package_name: string | null
-  total_price: number | null
-  amount_paid?: number | null
-  payment_status: string | null
-  payment_method?: string | null
-  cash_collected_at?: string | null
-  report_id: string | null
-  assigned_inspector: string | null
-  source_attribution?: string | null
-  deposit_aed?: number | null
-  balance_paid_at?: string | null
-  inspector?: { full_name: string } | null
+/** Everything one month report needs (1–15, 16–end or Month-End). */
+export interface MonthReportData {
+  who: ReportWho
+  view: MonthView
+  halves: MonthHalves
+  daily: { inquiries: string[]; jobs: { date: string; revenue: number }[] }
+  /** One channel only; empty for "all". */
+  leads: ReportLead[]
+  comments: ReportComments
 }
 
-/**
- * "Cars inspected from Google" for the Mon–Sun week containing `day`: Google
- * Ads jobs (source Google, attribution paid or not recorded) that were
- * inspected that week — report sent, money in, a new customer. It counts
- * INSPECTIONS DONE that week, unlike getWeeklyAgencyStats above, which follows
- * the leads RECEIVED that week to what they became. One booking is one car, so
- * a trainee's shadow report never adds a row.
- */
-export async function getGoogleWeekLedger(day: string): Promise<{ weekStart: string; weekEnd: string; cars: GoogleWeekCar[]; total: number }> {
-  const d = new Date(`${day}T12:00:00+04:00`)
-  const monday = addDays(day, -((d.getUTCDay() + 6) % 7))
-  const end = addDays(monday, 7)
-  const today = dubaiToday()
-
-  let week: LedgerBooking[] = []
-  /** Normalised phones with an inspection before the week (any source). */
-  let before = new Set<string>()
-  let refs = new Map<string, string>()
-
-  if (IS_DEMO) {
-    const { demoBookingsState } = await import('./bookings-demo')
-    const s = demoBookingsState()
-    const name = new Map(s.inspectors.map((i) => [i.id, i.full_name]))
-    week = s.bookings
-      .filter((b) => b.customer_source === 'google' && b.booking_status === 'report_sent' && b.inspection_date >= monday && b.inspection_date < end)
-      .map((b) => ({ ...b, inspector: b.assigned_inspector ? { full_name: name.get(b.assigned_inspector) ?? 'Someone' } : null }))
-    before = new Set(
-      s.bookings.filter((b) => b.booking_status !== 'cancelled' && b.booking_status !== 'pending_payment' && b.inspection_date < monday).map((b) => normalizePhone(b.customer_phone)),
-    )
-  } else {
-    const supabase = await createClient()
-    const base =
-      'id, inspection_date, customer_name, customer_phone, car_year, car_make, car_model, package_name, total_price, amount_paid, payment_status, report_id, assigned_inspector, inspector:inspector_profiles!assigned_inspector(full_name)'
-    const read = (cols: string) =>
-      supabase.from('bookings').select(cols).eq('customer_source', 'google').eq('booking_status', 'report_sent').gte('inspection_date', monday).lt('inspection_date', end).order('inspection_date').limit(500)
-    // 033 adds attribution and deposits, 024 the payment method: read what exists.
-    let res = await read(`${base}, payment_method, cash_collected_at, source_attribution, deposit_aed, balance_paid_at`)
-    if (res.error && isMissingSchema(res.error)) res = await read(`${base}, payment_method, cash_collected_at`)
-    if (res.error && isMissingSchema(res.error)) res = await read(base)
-    assertRead('Bookings', res.error)
-    week = (res.data as unknown as LedgerBooking[]) ?? []
-
-    const phones = [...new Set(week.map((b) => normalizePhone(b.customer_phone ?? '')).filter(Boolean))]
-    if (phones.length) {
-      // Narrow by each phone's last 9 digits (stored phones aren't normalised), then compare normalised.
-      const like = phones.map((p) => `customer_phone.ilike.*${p.slice(-9).split('').join('*')}`).join(',')
-      const [earlier, reports, linked] = await Promise.all([
-        supabase.from('bookings').select('customer_phone').not('booking_status', 'in', '(cancelled,pending_payment)').lt('inspection_date', monday).or(like).limit(2000),
-        supabase.from('inspection_reports').select('customer_phone').eq('status', 'completed').lt('inspection_date', monday).or(like).limit(2000),
-        supabase.from('inspection_reports').select('id, report_reference').in('id', week.map((b) => b.report_id).filter((x): x is string => !!x)),
-      ])
-      before = new Set(
-        [...((earlier.data as { customer_phone: string }[]) ?? []), ...((reports.data as { customer_phone: string | null }[]) ?? [])].map((r) => normalizePhone(r.customer_phone ?? '')),
-      )
-      refs = new Map(((linked.data as { id: string; report_reference: string }[]) ?? []).map((r) => [r.id, r.report_reference]))
-    }
+export async function getMonthReport(who: ReportWho, ym: string, view: MonthView): Promise<MonthReportData> {
+  const d = viewDays(ym, view)
+  const [books, comments] = await Promise.all([loadBooks(`${ym}-01`, `${nextMonth(ym)}-01`), getReportComments(who, ym, view)])
+  const ch = who === 'all' ? undefined : who
+  const inquiries = books.leadsIn(d.from, d.end, ch).filter((i) => !i.is_returning)
+  const jobs = books.jobsIn(d.from, d.end, ch)
+  return {
+    who,
+    view,
+    halves: books.monthOf(ym),
+    daily: { inquiries: inquiries.map((i) => dubaiDayOf(i.received_at)), jobs: jobs.map((j) => ({ date: j.date, revenue: j.revenue })) },
+    leads: ch ? leadLog(inquiries, jobs) : [],
+    comments,
   }
+}
 
-  const seen = new Set<string>()
-  const cars: GoogleWeekCar[] = []
-  for (const b of [...week].sort((x, y) => x.inspection_date.localeCompare(y.inspection_date) || x.id.localeCompare(y.id))) {
-    // Google Ads: paid attribution, or none recorded (bookings from before the source question).
-    if (b.source_attribution === 'organic' || b.source_attribution === 'unsure') continue
-    // Money in, by P&L's rule.
-    if (!moneyIn(b, today)) continue
-    // A new customer: no inspection before this week, and only their first car this week.
-    const phone = normalizePhone(b.customer_phone ?? '')
-    if (phone && (before.has(phone) || seen.has(phone))) continue
-    if (phone) seen.add(phone)
-    cars.push({
-      bookingId: b.id,
-      date: b.inspection_date,
-      car: carName(b),
-      report: b.report_id ? (refs.get(b.report_id) ?? null) : null,
-      customer: b.customer_name || 'Customer',
-      pkg: b.package_name || 'Inspection',
-      inspector: b.inspector?.full_name ?? null,
-      revenue: Math.round(jobRevenue(b) * 100) / 100,
+/** Each lead with the cars it brought in: the booking it's matched to, else the same phone. */
+function leadLog(inquiries: InquiryView[], jobs: ChannelJob[]): ReportLead[] {
+  const rows = [...inquiries]
+    .sort((a, b) => a.received_at.localeCompare(b.received_at))
+    .map((i) => ({ inq: i, row: { date: dubaiDayOf(i.received_at), phone: i.phone, quality: i.quality ?? null, note: i.notes ?? '', cars: 0, revenue: 0, jobOnly: false } as ReportLead }))
+  const extra: ReportLead[] = []
+  for (const j of jobs) {
+    const hit = rows.find((r) => r.inq.credited && r.inq.matched_booking?.id === j.id) ?? (j.phone ? rows.find((r) => r.inq.phone === j.phone) : undefined)
+    if (hit) {
+      hit.row.cars++
+      hit.row.revenue += j.revenue
+      continue
+    }
+    const same = j.phone ? extra.find((x) => x.phone === j.phone) : undefined
+    if (same) {
+      same.cars++
+      same.revenue += j.revenue
+      continue
+    }
+    const lead = j.inquiryAt ? dubaiDayOf(j.inquiryAt) : null
+    extra.push({
+      date: j.date,
+      phone: j.phone,
+      quality: null,
+      note: lead && lead < j.date ? `Inquiry from ${new Date(`${lead}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}` : 'Booked without a logged inquiry',
+      cars: 1,
+      revenue: j.revenue,
+      jobOnly: true,
     })
   }
-  return { weekStart: monday, weekEnd: addDays(end, -1), cars, total: Math.round(cars.reduce((a, c) => a + c.revenue, 0) * 100) / 100 }
+  return [...rows.map((r) => r.row), ...extra].sort((a, b) => a.date.localeCompare(b.date))
+}
+
+/** One channel's month for the quarterly and annual reports; sums add up across months and channels. */
+export interface PeriodRecord {
+  spend: number
+  agency: number
+  other: number
+  inq: number
+  paidInq: number
+  cust: number
+  paidCust: number
+  cars: number
+  revenue: number
+  adRevenue: number
+  fuel: number
+  comm: number
+  card: number
+  extras: number
+}
+
+/** Records by "channel|YYYY-MM" for whole years; months with nothing recorded are absent. 'shared' holds costs tied to no channel. */
+export async function getPeriodRecords(fromYear: number, toYear: number): Promise<Record<string, PeriodRecord>> {
+  const books = await loadBooks(`${fromYear}-01-01`, `${toYear + 1}-01-01`)
+  const out: Record<string, PeriodRecord> = {}
+  for (let ym = `${fromYear}-01`; ym <= `${toYear}-12` && `${ym}-01` <= books.today; ym = nextMonth(ym)) {
+    const w = books.windowOf(`${ym}-01`, `${nextMonth(ym)}-01`)
+    for (const { key } of AD_CHANNELS) {
+      const m = w.channels[key]
+      if (!m.inquiries && !m.cars && !m.adSpend && !m.agencyFee && !m.otherCosts) continue
+      out[`${key}|${ym}`] = {
+        spend: m.adSpend,
+        agency: m.agencyFee,
+        other: m.otherCosts,
+        inq: m.inquiries,
+        paidInq: m.paidInquiries,
+        cust: m.customers,
+        paidCust: m.paidCustomers,
+        cars: m.cars,
+        revenue: m.revenue,
+        adRevenue: m.adRevenue,
+        fuel: m.fuel,
+        comm: m.commission,
+        card: m.cardFees,
+        extras: m.fieldExtras,
+      }
+    }
+    const shared = w.all.otherCosts - sum(AD_CHANNELS, (c) => w.channels[c.key].otherCosts)
+    if (shared > 0.005)
+      out[`shared|${ym}`] = { spend: 0, agency: 0, other: shared, inq: 0, paidInq: 0, cust: 0, paidCust: 0, cars: 0, revenue: 0, adRevenue: 0, fuel: 0, comm: 0, card: 0, extras: 0 }
+  }
+  return out
+}
+
+/** The CEO's comments on one report (empty when none, or before 053). */
+export async function getReportComments(who: ReportWho, ym: string, view: MonthView): Promise<ReportComments> {
+  const period = `${ym}:${view}`
+  if (IS_DEMO) {
+    const { demoState } = await import('./marketing-demo')
+    return demoState().comments.get(`${who}|${period}`) ?? NO_COMMENTS
+  }
+  const supabase = await createClient()
+  const { data, error } = await supabase.from('marketing_report_comments').select('lead_quality, lead_note, notes').eq('channel', who).eq('period', period).maybeSingle()
+  if (error && !isMissingSchema(error)) console.error('[marketing] report comments failed', error.message)
+  if (error || !data) return NO_COMMENTS
+  const r = data as { lead_quality: ReportComments['leadQuality']; lead_note: string | null; notes: string | null }
+  return { leadQuality: r.lead_quality, leadNote: r.lead_note ?? '', notes: r.notes ?? '' }
 }

@@ -59,6 +59,7 @@ export interface PhotoRef {
  *   affectedArea  optional free-text area ("Rear bumper")
  *   paint         exterior-panel paint condition (only on the exterior-paint map)
  *   tyre*         per-corner tyre evidence (manufacturer / date code / tread)
+ *   title         an issue the inspector added themselves (lib/report-items.ts)
  *
  * Legacy/compat fields:
  *   severity      old separate severity (minor|moderate|major)
@@ -66,6 +67,7 @@ export interface PhotoRef {
  */
 export interface ChecklistItemState {
   status?: AnyChecklistStatus
+  title?: string
   commonIssues?: string[]
   comment?: string
   /** True once the inspector hand-edits the comment (vs the auto-generated one). */

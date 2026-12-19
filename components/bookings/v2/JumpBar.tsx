@@ -56,7 +56,7 @@ export function JumpBar({ items }: { items: JumpItem[] }) {
   return (
     <nav
       aria-label="Jump to"
-      className="no-print sticky top-[65px] z-20 -mx-4 border-b border-border bg-background/90 px-4 py-2 backdrop-blur sm:-mx-6 sm:px-6"
+      className="no-print sticky top-0 z-20 md:top-[65px] -mx-4 border-b border-border bg-background/90 px-4 py-2 backdrop-blur sm:-mx-6 sm:px-6"
     >
       <ul className="flex gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {items.map((i) => {

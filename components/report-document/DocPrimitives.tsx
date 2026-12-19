@@ -310,11 +310,12 @@ const DOC_STATUS_DOT: Record<ChecklistStatus, string> = {
   na: 'bg-na',
 }
 
-export function DocStatusBadge({ status }: { status: ChecklistStatus }) {
+export function DocStatusBadge({ status, compact = false }: { status: ChecklistStatus; compact?: boolean }) {
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wide ring-1 ring-inset',
+        'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wide ring-1 ring-inset',
+        compact && 'gap-1 px-1.5 text-[9px] tracking-normal',
         DOC_STATUS_STYLES[status],
       )}
     >

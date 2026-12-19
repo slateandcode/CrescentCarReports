@@ -1,4 +1,5 @@
-import { normalizePhone, type AdAttribution, type ContactMethod, type FollowUp, type Inquiry, type InquiryEvent, type LostReason, type Source, type SpendCharge } from './marketing-types'
+import { normalizePhone, type AdAttribution, type AdChannel, type ContactMethod, type FollowUp, type Inquiry, type InquiryEvent, type LostReason, type Source, type SpendCharge } from './marketing-types'
+import type { ReportComments, SpendLine } from './marketing-halves'
 import type { TravelLeg } from './travel-legs-types'
 import { HISTORY_PLAN, historyJobs, historyMonth, historyStore } from './history-demo'
 
@@ -41,6 +42,10 @@ interface DemoState {
   /** Travel legs of marketing-only jobs: none (lib/travel-legs.ts builds the bookings' legs). */
   legs: TravelLeg[]
   customerPhones: string[]
+  /** Half-month figures typed on the Ad spend screen (053). */
+  typed: { month: string; channel: AdChannel; line: SpendLine; amount_aed: number; entered_as: 'admin' | 'ceo'; entered_at: string }[]
+  /** Report comments by "who|YYYY-MM:view". */
+  comments: Map<string, ReportComments>
 }
 
 function rand(seed: number) {
@@ -217,9 +222,9 @@ function seed(): DemoState {
     if (back === HISTORY_PLAN.jumpFrom || back === 0) charge(`demo-sp-c-${ym}`, 'google', 'creative', day(5), 450, 'Ad video edit')
   }
 
-  return { inquiries, events, spend, bookings: [], legs: [], customerPhones: [...seen] }
+  return { inquiries, events, spend, bookings: [], legs: [], customerPhones: [...seen], typed: [], comments: new Map() }
 }
 
 export function demoState(): DemoState {
-  return historyStore('__crescentMarketingDemoV593', seed)
+  return historyStore('__crescentMarketingDemoV600', seed)
 }

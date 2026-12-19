@@ -3,55 +3,82 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { LinkPending } from './LinkPending'
-import { Briefcase, LayoutDashboard, FileText, CalendarDays, ClipboardList, Settings, Wallet, type LucideIcon } from 'lucide-react'
+import { Banknote, Briefcase, LayoutDashboard, FileText, CalendarDays, ClipboardList, MessageSquare, Settings, Wallet, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { CountBadge, bookingsBadgeLabel, marketingBadgeLabel, useNavCounts } from '@/components/shell/NavCounts'
+import { CountBadge, DueDot, bookingsBadgeLabel, useNavCounts } from '@/components/shell/NavCounts'
 import type { Access } from '@/lib/auth'
 
-type NavItem = { href: string; label: string; icon: LucideIcon; show: Access[]; ceoLabel?: string; match?: string[] }
+type NavItem = { href: string; label: string; icon: LucideIcon; match?: string[] }
 
-const ITEMS: NavItem[] = [
-  { href: '/dashboard', label: 'Home', icon: LayoutDashboard, show: ['ceo', 'manager', 'inspector'] },
-  // The admin console: a Business hub (Marketing, Operating costs, Cash, Alpha — plus Payroll and P&L for the CEO).
-  { href: '/business', label: 'Business', icon: Briefcase, show: ['ceo', 'manager'], match: ['/marketing', '/operating-costs', '/payroll', '/cash', '/alpha', '/pnl'] },
-  { href: '/reports', label: 'Reports', icon: FileText, show: ['ceo', 'manager', 'inspector'] },
-  // v591: inspectors run Bookings too (not trainees — see `bookings`).
-  { href: '/bookings', label: 'Bookings', icon: CalendarDays, show: ['ceo', 'manager', 'inspector'] },
-  // The manager's own jobs are on Home (with a link to all of them).
-  { href: '/my-jobs', label: 'My Jobs', icon: ClipboardList, show: ['inspector'] },
-  // My salary is linked from the My cash header; My costs (fuel & travel) has a My cash · My costs strip on its page.
-  { href: '/cash', label: 'My cash', icon: Wallet, show: ['inspector'], match: ['/my-salary', '/operating-costs'] },
-  { href: '/settings', label: 'Settings', icon: Settings, show: ['ceo', 'manager', 'inspector'] },
-]
+const HOME: NavItem = { href: '/dashboard', label: 'Home', icon: LayoutDashboard }
+const REPORTS: NavItem = { href: '/reports', label: 'Reports', icon: FileText }
+const BOOKINGS: NavItem = { href: '/bookings', label: 'Bookings', icon: CalendarDays }
+const SETTINGS: NavItem = { href: '/settings', label: 'Settings', icon: Settings }
+
+/** Each role's tabs, in order (client handover, Dec 2026). */
+const ITEMS: Record<Access, NavItem[]> = {
+  ceo: [
+    HOME,
+    // A hub: Marketing, Operating costs, Payroll, P&L, Cash, B2B accounts.
+    { href: '/business', label: 'Business', icon: Briefcase, match: ['/marketing', '/operating-costs', '/payroll', '/cash', '/alpha', '/pnl'] },
+    BOOKINGS,
+    REPORTS,
+    SETTINGS,
+  ],
+  // Seven tabs with Bookings in the middle; Settings is the gear in the header.
+  manager: [
+    HOME,
+    { href: '/marketing/inquiries', label: 'Inquiries', icon: MessageSquare },
+    { href: '/my-jobs', label: 'My jobs', icon: ClipboardList },
+    BOOKINGS,
+    REPORTS,
+    { href: '/cash', label: 'My cash', icon: Wallet },
+    { href: '/my-salary', label: 'My pay', icon: Banknote },
+  ],
+  inspector: [
+    HOME,
+    REPORTS,
+    // v591: inspectors run Bookings too (not trainees — see `bookings`).
+    BOOKINGS,
+    { href: '/my-jobs', label: 'My Jobs', icon: ClipboardList },
+    // My salary is linked from the My cash header; My costs (fuel & travel) has a My cash · My costs strip on its page.
+    { href: '/cash', label: 'My cash', icon: Wallet, match: ['/my-salary', '/operating-costs'] },
+    SETTINGS,
+  ],
+}
+const COLS: Record<number, string> = { 4: 'grid-cols-4', 5: 'grid-cols-5', 6: 'grid-cols-6', 7: 'grid-cols-7' }
 
 /** App-like sticky bottom nav for phones. New Report lives in the Reports header. */
 /** `bookings` false: a trainee — no Bookings tab (v591). */
 export function MobileBottomNav({ access, bookings = true }: { access: Access; bookings?: boolean }) {
   const pathname = usePathname()
-  // Admin action counts (lib/nav-counts.ts): Bookings, and Marketing on the Business tab.
+  // Admin action counts (lib/nav-counts.ts).
   const counts = useNavCounts()
   // Hide on the report editor/preview — those have their own sticky action bars.
   if (/\/reports\/[^/]+\/(edit|preview)/.test(pathname)) return null
 
-  const items = ITEMS.filter((i) => i.show.includes(access) && (bookings || i.href !== '/bookings'))
+  const items = ITEMS[access].filter((i) => bookings || i.href !== '/bookings')
+  const tight = items.length > 6
 
   return (
     <nav className="no-print fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface/95 backdrop-blur md:hidden">
       <div
         className={cn(
           'mx-auto grid max-w-md items-center px-2 pb-[env(safe-area-inset-bottom)] pt-1.5',
-          items.length === 6 ? 'grid-cols-6' : items.length === 5 ? 'grid-cols-5' : items.length === 4 ? 'grid-cols-4' : 'grid-cols-3',
+          COLS[items.length] ?? 'grid-cols-5',
         )}
       >
-        {items.map(({ href, label, ceoLabel, icon, match }) => (
+        {items.map(({ href, label, icon, match }) => (
           <NavTab
             key={href}
             href={href}
-            label={(access === 'ceo' && ceoLabel) || label}
+            label={label}
             icon={icon}
             active={[href, ...(match ?? [])].some((h) => isActive(pathname, h))}
-            count={href === '/bookings' ? counts.bookings : href === '/business' ? counts.marketing : 0}
-            countLabel={href === '/bookings' ? bookingsBadgeLabel(counts.bookings) : marketingBadgeLabel(counts.marketing)}
+            count={href === '/bookings' ? counts.bookings : 0}
+            countLabel={bookingsBadgeLabel(counts.bookings)}
+            due={href === '/marketing/inquiries' && counts.marketing > 0}
+            tight={tight}
           />
         ))}
       </div>
@@ -70,6 +97,8 @@ function NavTab({
   active,
   count = 0,
   countLabel = '',
+  due = false,
+  tight = false,
 }: {
   href: string
   label: string
@@ -78,17 +107,23 @@ function NavTab({
   /** An action count (admins): a small numbered pill. */
   count?: number
   countLabel?: string
+  /** The red dot: ad spend is due. */
+  due?: boolean
+  /** Seven tabs: smaller labels, so none of them wraps. */
+  tight?: boolean
 }) {
   return (
     <Link
       href={href}
       className={cn(
-        'relative flex min-h-[48px] flex-col items-center justify-center gap-1 py-2 text-[11px] font-medium transition-colors',
+        'relative flex min-h-[48px] flex-col items-center justify-center gap-1 whitespace-nowrap py-2 font-medium transition-colors',
+        tight ? 'text-[9.5px]' : 'text-[11px]',
         active ? 'text-accent' : 'text-text-muted hover:text-text-secondary',
       )}
     >
       <LinkPending variant="tab" />
       <CountBadge n={count} label={countLabel} className="absolute left-[calc(50%+4px)] top-1" />
+      <DueDot show={due} className="absolute left-[calc(50%+8px)] top-1.5" />
       <Icon size={20} />
       {label}
     </Link>

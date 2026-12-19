@@ -1,6 +1,7 @@
 import type { InspectionReport } from './report-types'
 import { getPackage, getTemplate } from './report-templates'
 import { computeCounts, itemStatus, isIssue } from './report-utils'
+import { evidencePhotos, itemsOf, panelsMissingPhoto } from './report-items'
 
 export interface ValidationResult {
   ok: boolean
@@ -16,7 +17,8 @@ const TYRE_ITEMS = new Set(['tyre-fl', 'tyre-fr', 'tyre-rl', 'tyre-rr'])
  * Brief rules enforced:
  *   • Every Minor / Major issue needs at least one evidence photo (incl. the
  *     endoscopic evidence section; Accident History is exempt — it's a records
- *     search, not a physical finding).
+ *     search, not a physical finding). A rim's tyre photo counts as the rim's.
+ *   • Every panel marked Cosmetic, Re-Painted or Faded needs a photo.
  *   • A custom issue (Minor/Major with no common fault selected) needs a note.
  *   • Tyre items, once graded, need manufacturer, date code and a photo.
  *   • Recommendation + inspector notes are required where the package enables them.
@@ -63,11 +65,11 @@ export function validateForCompletion(report: InspectionReport): ValidationResul
     // Accident History is a records search — a Minor/Major result needs a detail
     // (preset/note) but not a photo.
     const photoExempt = section.kind === 'accident'
-    for (const item of section.items) {
+    for (const item of itemsOf(section, sectionState)) {
       const state = sectionState[item.id]
       const status = itemStatus(state)
       if (!status) continue
-      const photos = state?.photos ?? []
+      const photos = evidencePhotos(sectionState, item.id)
       if (isIssue(status)) {
         if (!photoExempt && photos.length === 0) missingPhotos += 1
         // A custom issue (no common fault) must carry a hand-written note — the
@@ -86,6 +88,8 @@ export function validateForCompletion(report: InspectionReport): ValidationResul
       }
     }
   }
+  const paint = panelsMissingPhoto(checklist)
+  if (paint.length > 0) errors.push(`Add a paint photo for: ${paint.join(', ')}.`)
   if (missingPhotos > 0) {
     errors.push(
       `${missingPhotos} issue${missingPhotos > 1 ? 's' : ''} need at least one evidence photo.`,

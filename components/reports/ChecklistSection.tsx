@@ -1,12 +1,14 @@
 'use client'
 
-import { memo } from 'react'
+import { memo, useState } from 'react'
 import { ClipboardCheck, Info } from 'lucide-react'
 import type { SectionDef, ChecklistItemDef } from '@/lib/report-templates'
-import type { ChecklistItemState, ChecklistStatus, PaintCondition } from '@/lib/report-types'
+import type { ChecklistItemState, ChecklistStatus } from '@/lib/report-types'
 import { effectiveStatus, sectionScore, paintDeductionsFor } from '@/lib/report-utils'
 import { commonIssuesForItem, PAINT_PANELS } from '@/lib/issues'
+import { CUSTOM_TITLE_MAX, borrowedPhotos, isCustomItem, itemsOf, newCustomId, takesCustomIssues } from '@/lib/report-items'
 import { SectionAccordion } from './SectionAccordion'
+import { itemAnchor } from './ReportSections'
 import { ChecklistItemCard } from './ChecklistItemCard'
 import { ExteriorPaintEditor } from './ExteriorPaintEditor'
 
@@ -32,7 +34,7 @@ function SectionHeaderBadge({
 }: {
   state: SectionState
   sectionId: string
-  /** Current template items — count only these, never orphaned stored keys. */
+  /** The section's current checks — count only these, never orphaned stored keys. */
   items: ChecklistItemDef[]
   scored: boolean
   /** Exterior only: per-panel paint state. The 13 paint panels render in this same
@@ -79,13 +81,68 @@ function SectionHeaderBadge({
   )
 }
 
+type OnItemChange = (
+  sectionId: string,
+  itemId: string,
+  next: ChecklistItemState | null | ((prev: ChecklistItemState) => ChecklistItemState),
+) => void
+
+/** "+ Custom issue" at the end of a section: an issue the list doesn't cover. Starts Minor. */
+function AddIssue({ sectionId, onItemChange }: { sectionId: string; onItemChange: OnItemChange }) {
+  const [asking, setAsking] = useState(false)
+  const [title, setTitle] = useState('')
+  const close = () => {
+    setAsking(false)
+    setTitle('')
+  }
+  function add() {
+    const text = title.trim()
+    if (!text) return
+    onItemChange(sectionId, newCustomId(), { status: 'minor', title: text, comment: text, commentManual: true })
+    close()
+  }
+  if (!asking) {
+    return (
+      <button type="button" onClick={() => setAsking(true)} className="min-h-[48px] w-full rounded-card border border-dashed border-accent text-sm font-semibold text-accent transition-colors hover:bg-accent-muted">
+        + Custom issue
+      </button>
+    )
+  }
+  return (
+    <div className="rounded-card border border-dashed border-accent p-3">
+      <label className="block">
+        <span className="label-base">What is the issue?</span>
+        <input
+          autoFocus
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') add()
+            if (e.key === 'Escape') close()
+          }}
+          maxLength={CUSTOM_TITLE_MAX}
+          placeholder="e.g. Sunroof rattles"
+          className="input-base text-sm"
+        />
+      </label>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <button type="button" onClick={close} className="btn-secondary h-11 text-sm">
+          Cancel
+        </button>
+        <button type="button" onClick={add} disabled={!title.trim()} className="btn-primary h-11 text-sm disabled:opacity-40">
+          Add issue
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export const ChecklistSection = memo(function ChecklistSection({
   reportId,
   section,
   state,
   onItemChange,
   paintState,
-  onPaintChange,
 }: {
   reportId: string
   section: SectionDef
@@ -93,18 +150,14 @@ export const ChecklistSection = memo(function ChecklistSection({
   // Receives sectionId so the parent can pass ONE stable callback (setItem) for
   // every section — keeping this prop's identity stable lets React.memo skip
   // unchanged sections.
-  onItemChange: (
-    sectionId: string,
-    itemId: string,
-    next: ChecklistItemState | ((prev: ChecklistItemState) => ChecklistItemState),
-  ) => void
-  /** Exterior only: per-panel paint conditions + setter. */
+  onItemChange: OnItemChange
+  /** Exterior only: per-panel paint conditions and their photos. */
   paintState?: SectionState
-  onPaintChange?: (panelId: string, condition: PaintCondition) => void
 }) {
   const isExterior = section.kind === 'exterior'
   const isTyres = section.kind === 'tyres'
   const isAccident = section.kind === 'accident'
+  const items = itemsOf(section, state)
 
   return (
     <SectionAccordion
@@ -115,7 +168,7 @@ export const ChecklistSection = memo(function ChecklistSection({
         <SectionHeaderBadge
           state={state}
           sectionId={section.id}
-          items={section.items}
+          items={items}
           scored={Boolean(section.scored)}
           paintState={isExterior ? (paintState ?? EMPTY_PAINT_STATE) : undefined}
           paintDeduction={isExterior ? paintDeductionsFor(paintState) : 0}
@@ -131,27 +184,35 @@ export const ChecklistSection = memo(function ChecklistSection({
           </p>
         )}
 
-        {isExterior && paintState && onPaintChange && (
-          <div className="rounded-input border border-border bg-card p-3">
+        {isExterior && paintState && (
+          <div data-item="paint" className="rounded-input border border-border bg-card p-3">
             <p className="mb-2 text-sm font-semibold text-text-primary">Paint &amp; panel condition</p>
-            <ExteriorPaintEditor state={paintState} onChange={onPaintChange} />
+            <ExteriorPaintEditor reportId={reportId} state={paintState} onItemChange={onItemChange} />
           </div>
         )}
 
         <div className="space-y-2.5">
-          {section.items.map((item) => (
-            <ChecklistItemCard
-              key={item.id}
-              reportId={reportId}
-              sectionId={section.id}
-              item={item}
-              state={state[item.id] ?? EMPTY_ITEM_STATE}
-              onItemChange={onItemChange}
-              commonIssues={commonIssuesForItem(section.id, item.id)}
-              tyre={isTyres && TYRE_IDS.has(item.id)}
-              accident={isAccident}
-            />
-          ))}
+          {items.map((item) => {
+            const custom = isCustomItem(item.id)
+            const shared = borrowedPhotos(state, item.id)
+            return (
+              <div key={item.id} data-item={itemAnchor(section.id, item.id)}>
+                <ChecklistItemCard
+                  reportId={reportId}
+                  sectionId={section.id}
+                  item={item}
+                  state={state[item.id] ?? EMPTY_ITEM_STATE}
+                  onItemChange={onItemChange}
+                  commonIssues={custom ? undefined : commonIssuesForItem(section.id, item.id)}
+                  tyre={isTyres && TYRE_IDS.has(item.id)}
+                  accident={isAccident && !custom}
+                  photoOptional={isAccident}
+                  shared={shared.length ? shared : undefined}
+                />
+              </div>
+            )
+          })}
+          {takesCustomIssues(section.id) && <AddIssue sectionId={section.id} onItemChange={onItemChange} />}
         </div>
       </div>
     </SectionAccordion>

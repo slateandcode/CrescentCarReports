@@ -35,4 +35,8 @@ export function CountBadge({ n, label, className }: { n: number; label: string; 
 }
 
 export const bookingsBadgeLabel = (n: number) => `${n} booking${n === 1 ? '' : 's'} need${n === 1 ? 's' : ''} action`
-export const marketingBadgeLabel = (n: number) => `${n} inquir${n === 1 ? 'y needs' : 'ies need'} a follow-up call`
+
+/** The red dot on the admin's Inquiries menu item while ad spend is due. */
+export function DueDot({ show, className }: { show: boolean; className?: string }) {
+  return show ? <span role="img" aria-label="Ad spend is due" className={cn('h-2 w-2 rounded-full bg-fail', className)} /> : null
+}

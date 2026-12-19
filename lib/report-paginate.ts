@@ -105,9 +105,9 @@ export function splitChunk(chunk: SectionBlock[]) {
 // ─── Height estimators (mm) ─────────────────────────────────────────────────
 /** Photo rows inside a card. ItemPhotos lays w-32 frames ~4 across the content
  *  column; each row ≈ the h-24 frame (~26mm) + caption/gap. */
-export function photoRowsMm(count: number | undefined): number {
+export function photoRowsMm(count: number | undefined, across = 4): number {
   if (!count) return 0
-  return Math.ceil(count / 4) * 28
+  return Math.ceil(count / across) * 28
 }
 
 function textMm(text: string, perLineChars: number): number {
@@ -115,24 +115,82 @@ function textMm(text: string, perLineChars: number): number {
   return Math.ceil(text.length / perLineChars) * 4.5
 }
 
-/** Estimated rendered height of one section block, in mm. */
-export function blockMm(b: SectionBlock): number {
+/** Estimated rendered height of one section block, in mm. `narrow`: the column beside the paint list. */
+export function blockMm(b: SectionBlock, narrow = false): number {
+  const chars = narrow ? 42 : 88
+  const across = narrow ? 2 : 4
   if (b.kind === 'issue') {
     let h = 16 // card chrome: icon + title row + status badge + p-4
     if (b.state.affectedArea) h += 4
     if ((b.state.commonIssues?.length ?? 0) > 0) h += 6
-    h += textMm(itemComment(b.state), 88)
-    if (itemNote(b.state)) h += 4 + textMm(itemNote(b.state), 88)
-    h += photoRowsMm(b.state.photos?.length)
+    h += textMm(itemComment(b.state), chars)
+    if (itemNote(b.state)) h += 4 + textMm(itemNote(b.state), chars)
+    h += photoRowsMm(b.state.photos?.length, across)
     return h + 4 // gap below the card
   }
   if (b.kind === 'evidence') {
     let h = 12 // compact card chrome
-    h += textMm(itemComment(b.state), 88)
-    h += photoRowsMm(b.state.photos?.length)
+    h += textMm(itemComment(b.state), chars)
+    h += photoRowsMm(b.state.photos?.length, across)
     return h + 4
   }
   return 9 // one pass row
+}
+
+/** A whole chunk's height, with the header its "Checks passed" list opens with. */
+export function chunkMm(chunk: SectionBlock[]): number {
+  return chunk.reduce((mm, b) => mm + blockMm(b), 0) + (chunk.some((b) => b.kind === 'pass') ? PASSLIST_HEADER_MM : 0)
+}
+
+// ─── Paint evidence (3-up photo cards on the exterior continued page) ───────
+export const PAINT_PER_ROW = 3
+export const PAINT_HEADING_MM = 14
+/** One row of cards: the 4:3 photo, the label (which may wrap, up to 5 lines) and the condition. */
+export function paintRowMm(labels: string[]): number {
+  return 56 + 4.2 * Math.min(5, Math.max(1, ...labels.map((l) => Math.ceil(l.length / 30))))
+}
+
+// ─── Tyres, rims & brakes page ──────────────────────────────────────────────
+/** CSS px → mm at 96 dpi. */
+const mmOf = (px: number) => (px * 25.4) / 96
+/** The wheel diagram, its legend and the Brakes heading above the brake list. */
+export const WHEEL_DIAGRAM_MM = 106
+
+/** A brake check in the narrow column under the car diagram. */
+export function narrowBrakeMm(title: string, state: ChecklistItemState): number {
+  const comment = itemComment(state)
+  const rows = Math.ceil((state.photos?.length ?? 0) / 2)
+  const captions = state.photos?.some((p) => p.caption) ? 28 : 0
+  return mmOf(22 + 18 * Math.ceil(title.length / (state.status === 'pass' ? 30 : 20)) + (comment ? 4 + 16 * Math.ceil(comment.length / 38) : 0) + (rows ? 10 + rows * (88 + captions) : 0))
+}
+
+/** One row of two tyre (or rim) boxes, as tall as the fuller of the two. */
+export interface WheelRow {
+  /** Make / Made / Tread lines. */
+  specs: number
+  /** The text under the photo. */
+  texts: string[]
+  /** Rows of photos (three across). */
+  photoRows: number
+}
+
+const PHOTO_PX = 92
+const PHOTO_MIN_PX = 56
+
+/**
+ * Photo height (px) that lets the eight boxes share the page. When long comments
+ * leave too little even at the smallest size, the rims take a page of their own.
+ */
+export function planWheelBoxes(tyres: WheelRow[], rims: WheelRow[], budgetMm: number): { photoPx: number; rimsOnFirst: boolean } {
+  const rowPx = (r: WheelRow, photo: number) =>
+    22 + 20 + (r.specs ? 4 + r.specs * 15.5 : 0) + (r.photoRows ? 6 + r.photoRows * photo + (r.photoRows - 1) * 4 : 0) + 14.5 * Math.max(0, ...r.texts.map((t) => Math.ceil(t.length / 31))) + (r.texts.some(Boolean) ? 6 : 0) + 10
+  const heightMm = (rows: WheelRow[], photo: number) => mmOf(30 + rows.reduce((px, r) => px + rowPx(r, photo), 0))
+  for (let photo = PHOTO_PX; photo >= PHOTO_MIN_PX; photo -= 4) {
+    if (heightMm(tyres, photo) + mmOf(16) + heightMm(rims, photo) <= budgetMm) return { photoPx: photo, rimsOnFirst: true }
+  }
+  let photo = PHOTO_PX
+  while (photo > 40 && Math.max(heightMm(tyres, photo), heightMm(rims, photo)) > budgetMm) photo -= 4
+  return { photoPx: photo, rimsOnFirst: false }
 }
 
 // ─── Greedy packers ─────────────────────────────────────────────────────────
@@ -143,10 +201,14 @@ export function blockMm(b: SectionBlock): number {
  * which eats into EVERY page's budget. A single block taller than a whole page
  * still gets its own page (the fixed-height clip is the final safety net for
  * that rare case).
+ *
+ * `firstNarrow`: the first page shows its blocks in a narrow column, where they
+ * stand taller. A first block that doesn't fit there leaves that page's chunk
+ * empty and starts the next page.
  */
 export function paginateSectionBlocks(
   blocks: SectionBlock[],
-  opts: { firstMm?: number; contMm?: number; leadMm?: number; headerExtraMm?: number } = {},
+  opts: { firstMm?: number; contMm?: number; leadMm?: number; headerExtraMm?: number; firstNarrow?: boolean } = {},
 ): SectionBlock[][] {
   const extra = opts.headerExtraMm ?? 0
   const firstMm = (opts.firstMm ?? SECTION_FIRST_MM) - (opts.leadMm ?? 0) - extra
@@ -157,14 +219,14 @@ export function paginateSectionBlocks(
   let chunkHasPass = false
 
   for (const block of blocks) {
-    const base = blockMm(block)
+    const base = blockMm(block, opts.firstNarrow && chunks.length === 0)
     let h = base + (block.kind === 'pass' && !chunkHasPass ? PASSLIST_HEADER_MM : 0)
-    if (h > remaining && cur.length > 0) {
+    if (h > remaining && (cur.length > 0 || (opts.firstNarrow && chunks.length === 0))) {
       chunks.push(cur)
       cur = []
       remaining = contMm
       chunkHasPass = false
-      h = base + (block.kind === 'pass' ? PASSLIST_HEADER_MM : 0)
+      h = blockMm(block) + (block.kind === 'pass' ? PASSLIST_HEADER_MM : 0)
     }
     cur.push(block)
     if (block.kind === 'pass') chunkHasPass = true

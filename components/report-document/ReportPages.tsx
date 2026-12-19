@@ -47,15 +47,16 @@ import {
   isIssue,
   vehicleTitle,
   RECOMMENDATION_LABEL,
-  STATUS_LABEL,
   STATUS_HEX,
 } from '@/lib/report-utils'
 import {
   PAINT_SECTION_ID,
   PAINT_PANELS,
+  PAINT_LABEL,
   PAINT_SHORT,
   PAINT_HEX,
 } from '@/lib/issues'
+import { borrowedPhotos, isCustomItem, itemsOf, paintPhotos, type PaintPhoto } from '@/lib/report-items'
 import type { PaintCondition } from '@/lib/report-types'
 import {
   DocPage,
@@ -85,8 +86,16 @@ import {
   paginatePhotos,
   paginateNotes,
   splitChunk,
+  chunkMm,
   headerExtraMm,
+  paintRowMm,
+  planWheelBoxes,
+  narrowBrakeMm,
+  PAINT_HEADING_MM,
+  PAINT_PER_ROW,
   SECTION_CONT_MM,
+  SECTION_FIRST_MM,
+  WHEEL_DIAGRAM_MM,
   type SectionBlock,
 } from '@/lib/report-paginate'
 
@@ -108,18 +117,10 @@ function bandColor(score: number): string {
 }
 
 /** Section score pill + tally shown at the top of each scored-section page. */
-function SectionScoreHeader({
-  report,
-  sectionId,
-  items,
-}: {
-  report: InspectionReport
-  sectionId: string
-  items: SectionDef['items']
-}) {
-  const checklist = report.checklist || {}
-  const state = checklist[sectionId] || {}
-  const score = sectionScore(state, sectionId)
+function SectionScoreHeader({ report, section }: { report: InspectionReport; section: SectionDef }) {
+  const state = report.checklist?.[section.id] || {}
+  const items = itemsOf(section, state)
+  const score = sectionScore(state, section.id)
   // Tally over THIS package's (tier-filtered) `items` so the numerator matches the
   // denominator (items.length). sectionCounts() iterates the full, tier-unfiltered
   // library, which over-counts premium-only items on a Standard report (e.g. it
@@ -166,17 +167,17 @@ function ScoreTally({ label, value, tone }: { label: string; value: string; tone
  * crops to fill the frame (default) or shows the whole image letterboxed, and an
  * optional caption prints underneath.
  */
-function ItemPhotos({ photos, alt }: { photos?: PhotoRef[]; alt: string }) {
+function ItemPhotos({ photos, alt, narrow = false }: { photos?: PhotoRef[]; alt: string; narrow?: boolean }) {
   const list = photos ?? []
   if (list.length === 0) return null
   return (
     // avoid-break keeps a photo row from splitting across a page boundary (the
     // "photo cut in half" bug). Belt-and-braces with the chunker, which already
     // keeps a card whole on one page.
-    <div className="avoid-break mt-2.5 flex flex-wrap gap-2">
+    <div className={`avoid-break mt-2.5 gap-2 ${narrow ? 'grid grid-cols-2' : 'flex flex-wrap'}`}>
       {list.map((p) => (
-        <figure key={p.id} className="w-32">
-          <div className="relative h-24 w-32 overflow-hidden rounded-lg border border-doc-border bg-doc-surface">
+        <figure key={p.id} className={narrow ? 'min-w-0' : 'w-32'}>
+          <div className={`relative overflow-hidden rounded-lg border border-doc-border bg-doc-surface ${narrow ? 'h-20' : 'h-24 w-32'}`}>
             <DocImg
               src={p.url}
               alt={p.caption || alt}
@@ -293,7 +294,7 @@ function splitItems(report: InspectionReport, section: SectionDef) {
   const issues: { title: string; state: ChecklistItemState }[] = []
   const passEvidence: { title: string; state: ChecklistItemState }[] = []
   const passes: string[] = []
-  for (const item of section.items) {
+  for (const item of itemsOf(section, state)) {
     const st = state[item.id]
     // Default-pass: an untouched item counts as a Pass (effectiveStatus), so it
     // still renders instead of being dropped — this keeps a legacy/unseeded report
@@ -1033,7 +1034,7 @@ export function ScoredSectionPage({
           {section.title}
           {ci > 0 ? ' (continued)' : ''}
         </DocSectionTitle>
-        {ci === 0 && <SectionScoreHeader report={report} sectionId={section.id} items={section.items} />}
+        {ci === 0 && <SectionScoreHeader report={report} section={section} />}
         <SectionChunkBody chunk={chunk} />
       </div>
       <DocFooter reference={report.report_reference} note={section.title} />
@@ -1076,7 +1077,7 @@ export function ReportAccidentHistoryPage({ report, index }: { report: Inspectio
         <DocSectionTitle index={ci === 0 ? index : undefined}>
           Accident History Search{ci > 0 ? ' (continued)' : ''}
         </DocSectionTitle>
-        {ci === 0 && <SectionScoreHeader report={report} sectionId={section.id} items={section.items} />}
+        {ci === 0 && <SectionScoreHeader report={report} section={section} />}
         {ci === 0 && <AccidentNotice />}
         <SectionChunkBody chunk={chunk} />
       </div>
@@ -1143,12 +1144,33 @@ export function ReportExteriorPage({ report, index }: { report: InspectionReport
   // "(continued)" pages like every other scored section. leadMm is deliberately
   // generous — it reserves the full-width paint map AND the narrower col-span-3
   // issue column — so blocks never clip (at worst an extra, lightly-filled page).
+  const tallHeader = headerExtraMm(effectiveBrand(report))
   const exteriorBlocks = buildSectionBlocks({ issues, passEvidence, passes })
   const [firstChunk = [], ...contChunks] = paginateSectionBlocks(exteriorBlocks, {
     leadMm: 110,
-    headerExtraMm: headerExtraMm(effectiveBrand(report)),
+    headerExtraMm: tallHeader,
+    firstNarrow: true,
   })
   const firstCol = splitChunk(firstChunk)
+
+  // The photo behind every panel that isn't Original goes on the continued page,
+  // after any issues there: rows of three, on as many pages as they need.
+  const contMm = SECTION_CONT_MM - tallHeader
+  const contPages: { chunk: SectionBlock[]; paint: PaintPhoto[] }[] = contChunks.map((chunk) => ({ chunk, paint: [] }))
+  let room = contChunks.length ? contMm - chunkMm(contChunks[contChunks.length - 1]) : 0
+  const evidence = paintPhotos(checklist)
+  for (let i = 0; i < evidence.length; i += PAINT_PER_ROW) {
+    const row = evidence.slice(i, i + PAINT_PER_ROW)
+    const mm = paintRowMm(row.map((p) => p.label))
+    const last = contPages[contPages.length - 1]
+    if (last && mm + (last.paint.length ? 0 : PAINT_HEADING_MM) <= room) last.paint.push(...row)
+    else {
+      contPages.push({ chunk: [], paint: row })
+      room = contMm
+    }
+    if (contPages[contPages.length - 1].paint.length === row.length) room -= PAINT_HEADING_MM
+    room -= mm
+  }
 
   return (
     <>
@@ -1188,9 +1210,10 @@ export function ReportExteriorPage({ report, index }: { report: InspectionReport
           <div className="col-span-2">
             <MiniHeading>Paint Condition · all panels</MiniHeading>
             {paintRows.length > 0 ? (
-              <div className="grid grid-cols-1 gap-y-0.5 rounded-xl border border-doc-border p-2.5">
+              // A partner's taller header leaves less room: closer rows keep all 13 on the page.
+              <div className={`grid grid-cols-1 rounded-xl border border-doc-border p-2.5 ${tallHeader ? '' : 'gap-y-0.5'}`}>
                 {paintRows.map((r) => (
-                  <div key={r.label} className="flex items-center justify-between gap-2 px-1.5 py-1">
+                  <div key={r.label} className={`flex items-center justify-between gap-2 px-1.5 ${tallHeader ? 'py-0.5' : 'py-1'}`}>
                     <span className="truncate text-[11px] font-medium text-doc-ink">{r.label}</span>
                     <span className="shrink-0 text-[10px] font-bold" style={{ color: PAINT_HEX[r.condition] }}>
                       {PAINT_SHORT[r.condition]}
@@ -1215,7 +1238,7 @@ export function ReportExteriorPage({ report, index }: { report: InspectionReport
               </div>
             ) : (
               <p className="rounded-xl border border-doc-border px-3.5 py-2.5 text-[11px] text-doc-muted">
-                No scratches, dents, panel-alignment or chassis issues recorded.
+                {issues.length > 0 ? 'Shown on the next page.' : 'No scratches, dents, panel-alignment or chassis issues recorded.'}
               </p>
             )}
             {firstCol.evidence.length > 0 && (
@@ -1233,12 +1256,13 @@ export function ReportExteriorPage({ report, index }: { report: InspectionReport
       </div>
       <DocFooter reference={report.report_reference} note="Exterior & paint" />
     </DocPage>
-    {contChunks.map((chunk, ci) => (
+    {contPages.map((page, ci) => (
       <DocPage key={ci}>
         <DocHeader label="Exterior & Paint" />
         <div className="flex flex-1 flex-col px-12 pt-9 pb-14">
           <DocSectionTitle>{section.title} (continued)</DocSectionTitle>
-          <SectionChunkBody chunk={chunk} />
+          <SectionChunkBody chunk={page.chunk} />
+          {page.paint.length > 0 && <PaintEvidence photos={page.paint} />}
         </div>
         <DocFooter reference={report.report_reference} note="Exterior & paint" />
       </DocPage>
@@ -1247,28 +1271,53 @@ export function ReportExteriorPage({ report, index }: { report: InspectionReport
   )
 }
 
+/** The close-up or paint meter photo of each panel that isn't Original. */
+function PaintEvidence({ photos }: { photos: PaintPhoto[] }) {
+  return (
+    <div>
+      <MiniHeading className="mt-5">Paint Evidence</MiniHeading>
+      <div className="grid grid-cols-3 gap-3">
+        {photos.map(({ photo, condition, label }) => (
+          <figure key={photo.id} className="avoid-break overflow-hidden rounded-xl border border-doc-border">
+            <div className="relative aspect-[4/3] bg-doc-surface">
+              <DocImg src={photo.url} alt={label} className={photo.fit === 'contain' ? 'object-contain' : 'object-cover'} />
+            </div>
+            <figcaption className="px-2.5 py-2">
+              <p className="line-clamp-5 break-words text-[11px] font-bold leading-snug text-doc-ink">{label}</p>
+              <p className="mt-0.5 text-[10px] font-bold" style={{ color: PAINT_HEX[condition] }}>
+                {PAINT_LABEL[condition]}
+              </p>
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 // ════════════════════════════════════════════════════════════════════════
-// Tyres, Rims & Brakes (wheel diagram + per-corner cards)
+// Tyres, Rims & Brakes (wheel diagram, brakes, then 4 tyre + 4 rim boxes)
 // ════════════════════════════════════════════════════════════════════════
-/** Bordered brake-item list (title + comment + status + photos). */
-function BrakesList({ items }: { items: { title: string; state: ChecklistItemState }[] }) {
+/** Bordered brake-item list (title + comment + status + photos). `narrow`: the column under the car diagram. */
+function BrakesList({ items, narrow = false }: { items: { title: string; state: ChecklistItemState }[]; narrow?: boolean }) {
   return (
     <div className="rounded-xl border border-doc-border">
       {items.length > 0 ? (
-        items.map((it, i) => (
-          <div key={i} className="avoid-break border-b border-doc-border px-3.5 py-2 last:border-0">
-            <div className="flex items-start gap-3">
-              <div className="min-w-0 flex-1">
-                <p className="text-[12px] font-medium text-doc-ink">{it.title}</p>
-                {itemComment(it.state) && (
-                  <p className="mt-0.5 text-[11px] leading-snug text-doc-muted">{itemComment(it.state)}</p>
-                )}
+        items.map((it, i) => {
+          const comment = itemComment(it.state)
+          return (
+            <div key={i} className="avoid-break border-b border-doc-border px-3.5 py-2 last:border-0">
+              <div className="flex items-center justify-between gap-2">
+                <p className={`min-w-0 font-medium text-doc-ink ${narrow ? 'text-[11px]' : 'text-[12px]'}`}>{it.title}</p>
+                <span className="shrink-0">
+                  <DocStatusBadge status={itemStatus(it.state) as ChecklistStatus} />
+                </span>
               </div>
-              <DocStatusBadge status={itemStatus(it.state) as ChecklistStatus} />
+              {comment && <p className="mt-0.5 break-words text-[11px] leading-snug text-doc-muted">{comment}</p>}
+              <ItemPhotos photos={it.state.photos} alt={it.title} narrow={narrow} />
             </div>
-            <ItemPhotos photos={it.state.photos} alt={it.title} />
-          </div>
-        ))
+          )
+        })
       ) : (
         <p className="px-3.5 py-2.5 text-[11px] text-doc-muted">Brakes not separately graded.</p>
       )}
@@ -1276,11 +1325,138 @@ function BrakesList({ items }: { items: { title: string; state: ChecklistItemSta
   )
 }
 
+const CORNERS = [
+  { id: 'fl', label: 'Front Left' },
+  { id: 'fr', label: 'Front Right' },
+  { id: 'rl', label: 'Rear Left' },
+  { id: 'rr', label: 'Rear Right' },
+] as const
+
+// EVERY brake item in the template must be listed here — an id missing from
+// this list is counted and scored but never rendered on any page (the Premium
+// brake-disc-wear check was invisible in the customer document for this
+// exact reason: photos required by validation, yet nowhere to print).
+const BRAKE_IDS = ['brake-pads', 'brake-discs', 'brake-disc-wear', 'brake-vibration']
+
+interface WheelBox {
+  label: string
+  status?: ChecklistStatus
+  /** Make / Made / Tread, as printed. */
+  specs: Partial<Record<'Make' | 'Made' | 'Tread', string>>
+  photos: PhotoRef[]
+  comment: string
+  /** Captions the inspector typed on these photos. */
+  captions: string
+}
+
+const SPEC_LINES = ['Make', 'Made', 'Tread'] as const
+/** The text under a box's photo, for the page-fit estimate. */
+const textOf = (b: WheelBox) => [b.comment, b.captions].filter(Boolean).join('\n')
+
+function wheelBox(state: Record<string, ChecklistItemState>, itemId: string, label: string, tyre: boolean): WheelBox {
+  const s = state[itemId]
+  const own = s?.photos ?? []
+  // A rim without its own photo shows the tyre's — captioned on the tyre's box, not twice.
+  const photos = own.length ? own : borrowedPhotos(state, itemId)
+  return {
+    label,
+    status: itemStatus(s),
+    specs: tyre
+      ? {
+          Make: s?.tyreManufacturer?.trim() || undefined,
+          Made: s?.tyreDate?.trim() ? decodeDot(s.tyreDate) : undefined,
+          Tread: s?.tread?.trim() || undefined,
+        }
+      : {},
+    photos,
+    comment: itemComment(s),
+    captions: own.map((p) => p.caption?.trim()).filter(Boolean).join(' · '),
+  }
+}
+
+/** Two boxes side by side, line for line: the same spec lines, photo height and text row. */
+function WheelPair({ pair, photoPx }: { pair: WheelBox[]; photoPx: number }) {
+  const specs = SPEC_LINES.filter((k) => pair.some((b) => b.specs[k]))
+  const rows = photoRows(pair)
+  const areaPx = rows * photoPx + (rows - 1) * 4
+  const said = pair.some((b) => b.comment)
+  return (
+    <>
+      {pair.map((b) => (
+        <div key={b.label} className="avoid-break rounded-xl border border-doc-border bg-doc-surface p-2.5">
+          <div className="flex h-5 items-center justify-between gap-1">
+            <p className="whitespace-nowrap text-[10px] font-bold uppercase tracking-[0.06em] text-doc-ink">{b.label}</p>
+            {b.status ? <DocStatusBadge status={b.status} compact={isIssue(b.status)} /> : <span className="text-[11px] text-doc-muted">—</span>}
+          </div>
+          {specs.length > 0 && (
+            <div className="mt-1 text-[10px] leading-[15px] text-doc-muted">
+              {specs.map((k) => (
+                <p key={k} className="truncate">
+                  <span className="font-semibold text-doc-ink">{k}:</span> {b.specs[k] ?? '—'}
+                </p>
+              ))}
+            </div>
+          )}
+          {rows > 0 && (
+            <div className="mt-1.5" style={{ height: areaPx }}>
+              {b.photos.length > 0 ? (
+                <div className="flex h-full flex-col gap-1">
+                  {Array.from({ length: Math.ceil(b.photos.length / WHEEL_PHOTOS_ACROSS) }, (_, r) => (
+                    <div key={r} className="flex min-h-0 flex-1 gap-1">
+                      {b.photos.slice(r * WHEEL_PHOTOS_ACROSS, (r + 1) * WHEEL_PHOTOS_ACROSS).map((p) => (
+                        <div key={p.id} className="relative h-full min-w-0 flex-1 overflow-hidden rounded-lg">
+                          <DocImg src={p.url} alt={p.caption || b.label} className={p.fit === 'contain' ? 'object-contain' : 'object-cover'} />
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="flex h-full items-center justify-center rounded-lg border border-dashed border-doc-border text-[10px] text-doc-muted">No photo</div>
+              )}
+            </div>
+          )}
+          {(said || b.captions) && (
+            <div className="mt-1.5 break-words text-[10px] leading-[14px]">
+              {b.comment ? (
+                <p className="text-doc-ink">{b.comment}</p>
+              ) : (
+                said && !isIssue(b.status) && <p className="text-doc-muted">No damage noted.</p>
+              )}
+              {b.captions && <p className="text-doc-muted">{b.captions}</p>}
+            </div>
+          )}
+        </div>
+      ))}
+    </>
+  )
+}
+
+const WHEEL_PHOTOS_ACROSS = 3
+const photoRows = (pair: WheelBox[]) => Math.max(...pair.map((b) => Math.ceil(b.photos.length / WHEEL_PHOTOS_ACROSS)))
+const pairsOf = (boxes: WheelBox[]) => [boxes.slice(0, 2), boxes.slice(2, 4)]
+
+/** "Tyres" or "Rims": four boxes, front pair then rear pair. */
+function WheelBoxes({ title, boxes, photoPx, className }: { title: string; boxes: WheelBox[]; photoPx: number; className?: string }) {
+  return (
+    <div className={className}>
+      <MiniHeading>{title}</MiniHeading>
+      <div className="grid grid-cols-2 gap-2.5">
+        {pairsOf(boxes).map((pair, i) => (
+          <WheelPair key={i} pair={pair} photoPx={photoPx} />
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export function ReportTyresBrakesPage({ report, index }: { report: InspectionReport; index: string }) {
-  const checklist = report.checklist || {}
   const section = getTemplate(report.package_type).sections.find((s) => s.id === 'tyres-brakes')
   if (!section) return null
-  const state = checklist['tyres-brakes'] || {}
+  const state = report.checklist?.['tyres-brakes'] || {}
+  const items = itemsOf(section, state)
+  const extra = headerExtraMm(effectiveBrand(report))
+  const firstMm = SECTION_FIRST_MM - extra
 
   const corners: CornerStatuses = {
     fl: itemStatus(state['tyre-fl']),
@@ -1288,136 +1464,94 @@ export function ReportTyresBrakesPage({ report, index }: { report: InspectionRep
     rl: itemStatus(state['tyre-rl']),
     rr: itemStatus(state['tyre-rr']),
   }
-  const cornerDefs = [
-    { id: 'tyre-fl', rim: 'rim-fl', label: 'Front Left' },
-    { id: 'tyre-fr', rim: 'rim-fr', label: 'Front Right' },
-    { id: 'tyre-rl', rim: 'rim-rl', label: 'Rear Left' },
-    { id: 'tyre-rr', rim: 'rim-rr', label: 'Rear Right' },
+  const tyres = CORNERS.map((c) => wheelBox(state, `tyre-${c.id}`, c.label, true))
+  const rims = CORNERS.map((c) => wheelBox(state, `rim-${c.id}`, c.label, false))
+  const rowsOf = (boxes: WheelBox[]) =>
+    pairsOf(boxes).map((pair) => ({
+      specs: SPEC_LINES.filter((k) => pair.some((b) => b.specs[k])).length,
+      texts: pair.map(textOf),
+      photoRows: photoRows(pair),
+    }))
+  const { photoPx, rimsOnFirst } = planWheelBoxes(rowsOf(tyres), rowsOf(rims), firstMm + 8)
+
+  // Brakes sit under the car diagram; what doesn't fit there goes to a continued
+  // page, with any issue the inspector added to this section.
+  const brakes = items.filter((it) => BRAKE_IDS.includes(it.id) && itemStatus(state[it.id])).map((it) => ({ title: it.title, state: state[it.id] }))
+  let room = firstMm - WHEEL_DIAGRAM_MM
+  let fit = 0
+  while (fit < brakes.length && (room -= narrowBrakeMm(brakes[fit].title, brakes[fit].state)) >= 0) fit += 1
+  const rest: SectionBlock[] = [
+    ...brakes.slice(fit).map((b): SectionBlock => ({ kind: 'evidence', ...b })),
+    ...items.filter((it) => isCustomItem(it.id)).map((it): SectionBlock => ({ kind: 'issue', title: it.title, state: state[it.id] })),
   ]
+  const contChunks = rest.length
+    ? paginateSectionBlocks(rest, { firstMm: SECTION_CONT_MM, leadMm: fit < brakes.length ? 10 : 0, headerExtraMm: extra })
+    : []
 
-  // EVERY brake item in the template must be listed here — an id missing from
-  // this list is counted and scored but never rendered on any page (the Premium
-  // brake-disc-wear check was invisible in the customer document for this
-  // exact reason: photos required by validation, yet nowhere to print).
-  const brakeIds = ['brake-pads', 'brake-discs', 'brake-disc-wear', 'brake-vibration']
-  const brakeItems = section.items.filter((it) => brakeIds.includes(it.id) && itemStatus(state[it.id]))
-
-  // The corner-card grid + brakes share the right column; estimate how much the
-  // 2×2 corner grid consumes so brakes that don't fit flow onto a continuation
-  // page instead of clipping (the "brake photo cut in half" bug).
-  const cornerCardMm = (c: { id: string; rim: string }) => {
-    const photos = (state[c.id]?.photos?.length ?? 0) + (state[c.rim]?.photos?.length ?? 0)
-    // narrow card → ~1 photo per row; tyre + rim comments each add a line or two
-    return 24 + photos * 28 + (itemComment(state[c.id]) ? 6 : 0) + (itemComment(state[c.rim]) ? 6 : 0)
-  }
-  const cornerBlockMm =
-    8 +
-    Math.max(cornerCardMm(cornerDefs[0]), cornerCardMm(cornerDefs[1])) +
-    Math.max(cornerCardMm(cornerDefs[2]), cornerCardMm(cornerDefs[3]))
-
-  const brakeBlocks: SectionBlock[] = brakeItems.map((it) => ({
-    kind: 'evidence',
-    title: it.title,
-    state: state[it.id] as ChecklistItemState,
-  }))
-  const brakeChunks =
-    brakeBlocks.length > 0 ? paginateSectionBlocks(brakeBlocks, {
-          leadMm: cornerBlockMm + 10,
-          headerExtraMm: headerExtraMm(effectiveBrand(report)),
-        })
-      : [[]]
-  const firstBrakes = splitChunk(brakeChunks[0]).evidence
-  const contChunks = brakeChunks.slice(1)
-  // If the corner grid leaves no room at all, push every brake to the continuation.
-  const brakesOnFirst = firstBrakes.length > 0 || brakeItems.length === 0
-
-  const pages = [
-    <DocPage key="tyres-0">
-      <DocHeader label="Tyres & Brakes" />
-      <div className="flex flex-1 flex-col px-12 pt-9 pb-14">
-        <DocSectionTitle index={index}>Tyres, Rims &amp; Brakes</DocSectionTitle>
-        <SectionScoreHeader report={report} sectionId={section.id} items={section.items} />
-        <div className="grid grid-cols-5 gap-8">
-          <div className="col-span-2 flex flex-col items-center">
-            <WheelLayout corners={corners} />
-            <div className="mt-5 w-full">
-              <DiagramLegend />
-            </div>
-          </div>
-          <div className="col-span-3">
-            <MiniHeading>Tyres &amp; Rims</MiniHeading>
-            <div className="grid grid-cols-2 gap-3">
-              {cornerDefs.map((c) => (
-                <CornerTyreCard key={c.id} label={c.label} tyre={state[c.id]} rim={state[c.rim]} />
-              ))}
-            </div>
-            {brakesOnFirst && (
-              <>
-                <MiniHeading className="mt-6">Brakes</MiniHeading>
-                <BrakesList items={firstBrakes} />
-              </>
-            )}
-          </div>
-        </div>
-      </div>
-      <DocFooter reference={report.report_reference} note="Tyres & brakes" />
-    </DocPage>,
-  ]
-
-  contChunks.forEach((chunk, ci) => {
-    pages.push(
-      <DocPage key={`tyres-${ci + 1}`}>
+  return (
+    <>
+      <DocPage>
         <DocHeader label="Tyres & Brakes" />
         <div className="flex flex-1 flex-col px-12 pt-9 pb-14">
-          <DocSectionTitle>Tyres, Rims &amp; Brakes (continued)</DocSectionTitle>
-          <MiniHeading>Brakes</MiniHeading>
-          <BrakesList items={splitChunk(chunk).evidence} />
+          <DocSectionTitle index={index}>Tyres, Rims &amp; Brakes</DocSectionTitle>
+          <SectionScoreHeader report={report} section={section} />
+          <div className="grid grid-cols-5 gap-6">
+            <div className="col-span-2">
+              <div className="flex justify-center">
+                <WheelLayout corners={corners} size={176} />
+              </div>
+              <div className="mt-4">
+                <DiagramLegend />
+              </div>
+              {(fit > 0 || brakes.length === 0) && (
+                <>
+                  <MiniHeading className="mt-5">Brakes</MiniHeading>
+                  <BrakesList items={brakes.slice(0, fit)} narrow />
+                </>
+              )}
+            </div>
+            <div className="col-span-3">
+              <WheelBoxes title="Tyres" boxes={tyres} photoPx={photoPx} />
+              {rimsOnFirst && <WheelBoxes title="Rims" boxes={rims} photoPx={photoPx} className="mt-4" />}
+            </div>
+          </div>
         </div>
         <DocFooter reference={report.report_reference} note="Tyres & brakes" />
-      </DocPage>,
-    )
-  })
-
-  return pages
-}
-
-function CornerTyreCard({ label, tyre, rim }: { label: string; tyre?: ChecklistItemState; rim?: ChecklistItemState }) {
-  const tStatus = itemStatus(tyre)
-  const rStatus = itemStatus(rim)
-  const comment = itemComment(tyre)
-  // The rim's own comment ("Minor rim curb rash was observed…") must print too —
-  // without it a rim issue showed only a bare status label and an unexplained
-  // photo (a Minor rim's description appeared nowhere in the whole document).
-  const rimComment = itemComment(rim)
-  return (
-    <div className="avoid-break rounded-xl border border-doc-border bg-doc-surface p-3">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-[10px] font-bold uppercase tracking-[0.1em] text-doc-ink">{label}</p>
-        {tStatus ? <DocStatusBadge status={tStatus} /> : <span className="text-[11px] text-doc-muted">—</span>}
-      </div>
-      <div className="mt-1.5 space-y-0.5 text-[10.5px] text-doc-muted">
-        {tyre?.tyreManufacturer && <p><span className="font-semibold text-doc-ink">Make:</span> {tyre.tyreManufacturer}</p>}
-        {tyre?.tyreDate && <p><span className="font-semibold text-doc-ink">Manufactured:</span> {decodeDot(tyre.tyreDate)}</p>}
-        {tyre?.tread && <p><span className="font-semibold text-doc-ink">Tread depth:</span> {tyre.tread}</p>}
-        {rStatus && (
-          <p className="flex items-center gap-1">
-            <span className="font-semibold text-doc-ink">Rim condition:</span> {STATUS_LABEL[rStatus]}
-          </p>
-        )}
-      </div>
-      {comment && <p className="mt-1.5 text-[11px] leading-snug text-doc-ink">{comment}</p>}
-      {rimComment && rimComment !== comment && (
-        <p className="mt-1 text-[11px] leading-snug text-doc-ink">{rimComment}</p>
+      </DocPage>
+      {!rimsOnFirst && (
+        <DocPage>
+          <DocHeader label="Tyres & Brakes" />
+          <div className="flex flex-1 flex-col px-12 pt-9 pb-14">
+            <DocSectionTitle>Tyres, Rims &amp; Brakes (continued)</DocSectionTitle>
+            <WheelBoxes title="Rims" boxes={rims} photoPx={photoPx} />
+          </div>
+          <DocFooter reference={report.report_reference} note="Tyres & brakes" />
+        </DocPage>
       )}
-      {/* Merge the corner's tyre + rim photos, de-duped by id so a single uploaded
-          wheel photo can never render twice (brief item 6 — the Lexus LS250 glitch). */}
-      <ItemPhotos
-        photos={[...(tyre?.photos ?? []), ...(rim?.photos ?? [])].filter(
-          (p, i, arr) => arr.findIndex((q) => q.id === p.id) === i,
-        )}
-        alt={label}
-      />
-    </div>
+      {contChunks.map((chunk, ci) => {
+        const { issues, evidence } = splitChunk(chunk)
+        return (
+          <DocPage key={ci}>
+            <DocHeader label="Tyres & Brakes" />
+            <div className="flex flex-1 flex-col px-12 pt-9 pb-14">
+              <DocSectionTitle>Tyres, Rims &amp; Brakes (continued)</DocSectionTitle>
+              {evidence.length > 0 && (
+                <div className="mb-4">
+                  <MiniHeading>Brakes</MiniHeading>
+                  <BrakesList items={evidence} />
+                </div>
+              )}
+              <div className="space-y-3">
+                {issues.map((it, i) => (
+                  <IssueCard key={i} title={it.title} state={it.state} />
+                ))}
+              </div>
+            </div>
+            <DocFooter reference={report.report_reference} note="Tyres & brakes" />
+          </DocPage>
+        )
+      })}
+    </>
   )
 }
 

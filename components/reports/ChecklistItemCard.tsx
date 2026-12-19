@@ -1,13 +1,16 @@
 'use client'
 
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, Camera, Plus, Wand2 } from 'lucide-react'
+import Image from 'next/image'
+import { AlertTriangle, Camera, Plus, Trash2, Wand2 } from 'lucide-react'
 import type { ChecklistItemDef } from '@/lib/report-templates'
 import type { ChecklistItemState, ChecklistStatus, PhotoRef } from '@/lib/report-types'
 import { itemStatus, isIssue, decodeDot } from '@/lib/report-utils'
 import { generateComment, generateAccidentComment, ACCIDENT_PRESETS, type AccidentPreset } from '@/lib/issues'
 import { StatusSegmentedControl } from './StatusControl'
+import { isCustomItem } from '@/lib/report-items'
 import { PhotoUploader } from './PhotoUploader'
+import { useRetirePhoto } from './photo-cleanup'
 import { PolishButton } from './PolishButton'
 import { cn } from '@/lib/utils'
 
@@ -22,7 +25,7 @@ interface Props {
   onItemChange: (
     sectionId: string,
     itemId: string,
-    next: ChecklistItemState | ((prev: ChecklistItemState) => ChecklistItemState),
+    next: ChecklistItemState | null | ((prev: ChecklistItemState) => ChecklistItemState),
   ) => void
   /** Common-fault tick-boxes for this section. */
   commonIssues?: string[]
@@ -30,7 +33,13 @@ interface Props {
   tyre?: boolean
   /** Accident-history single check: choose one preset result (Pass / Minor / Major). */
   accident?: boolean
+  /** A rim with no photo of its own: the tyre's photos, used until one is added. */
+  shared?: PhotoRef[]
+  /** Accident History is a records search: an issue there doesn't need a photo. */
+  photoOptional?: boolean
 }
+
+const ISSUE_OPTIONS = ['minor', 'major'] as const
 
 function ChecklistItemCardImpl({
   reportId,
@@ -41,7 +50,12 @@ function ChecklistItemCardImpl({
   commonIssues = [],
   tyre = false,
   accident = false,
+  shared,
+  photoOptional = false,
 }: Props) {
+  const custom = isCustomItem(item.id)
+  const retirePhoto = useRetirePhoto()
+  const [removing, setRemoving] = useState(false)
   // Rebuild the per-item onChange from the stable parent callback. Stable across
   // renders (its deps are all stable), so memo() below can skip untouched cards.
   const onChange = useCallback(
@@ -160,7 +174,8 @@ function ChecklistItemCardImpl({
     }))
   }
 
-  const needsPhoto = showIssue && photos.length === 0
+  const photoRequired = tyre || (showIssue && !shared && !photoOptional)
+  const needsPhoto = showIssue && photoRequired && photos.length === 0
   const tyreIncomplete =
     tyre && Boolean(status) && (!state.tyreManufacturer?.trim() || !state.tyreDate?.trim() || photos.length === 0)
 
@@ -289,9 +304,39 @@ function ChecklistItemCardImpl({
             : 'border-border',
       )}
     >
-      <p className="mb-2.5 text-sm font-medium text-text-primary">{item.title}</p>
+      <div className="mb-2.5 flex items-start justify-between gap-2">
+        <p className="min-w-0 break-words text-sm font-medium text-text-primary">{item.title}</p>
+        {custom && !removing && (
+          <button
+            type="button"
+            onClick={() => setRemoving(true)}
+            aria-label={`Remove ${item.title}`}
+            className="-mr-2 -mt-2 flex h-9 w-9 shrink-0 items-center justify-center text-text-muted hover:text-fail"
+          >
+            <Trash2 size={15} />
+          </button>
+        )}
+      </div>
+      {removing && (
+        <div role="group" aria-label="Remove this issue?" className="mb-2.5 flex items-center gap-2 rounded-input border border-fail/30 bg-fail-muted p-2">
+          <span className="min-w-0 flex-1 text-xs font-semibold text-text-primary">Remove this issue{photos.length ? ' and its photos' : ''}?</span>
+          <button
+            type="button"
+            onClick={() => {
+              photos.forEach(retirePhoto)
+              onItemChange(sectionId, item.id, null)
+            }}
+            className="h-9 rounded-[6px] bg-fail px-3 text-xs font-semibold text-white"
+          >
+            Remove
+          </button>
+          <button type="button" onClick={() => setRemoving(false)} className="h-9 rounded-[6px] border border-border bg-card px-3 text-xs font-semibold text-text-secondary">
+            Keep
+          </button>
+        </div>
+      )}
 
-      <StatusSegmentedControl value={status} onChange={setStatus} />
+      <StatusSegmentedControl value={status} onChange={setStatus} options={custom ? ISSUE_OPTIONS : undefined} />
 
       {item.hint && !showIssue && <p className="mt-2 text-xs text-text-muted">{item.hint}</p>}
 
@@ -358,6 +403,19 @@ function ChecklistItemCardImpl({
               className="input-base text-sm"
             />
           </label>
+        </div>
+      )}
+
+      {shared && (
+        <div className="mt-2">
+          <p className="mb-1 text-xs font-medium text-pass">Using the tyre photo</p>
+          <div className="flex flex-wrap gap-1.5">
+            {shared.map((p) => (
+              <span key={p.id} className="relative h-14 w-[72px] overflow-hidden rounded-input">
+                <Image src={p.url} alt="Tyre photo used for this rim" fill sizes="72px" className={p.fit === 'contain' ? 'object-contain' : 'object-cover'} />
+              </span>
+            ))}
+          </div>
         </div>
       )}
 
@@ -442,7 +500,7 @@ function ChecklistItemCardImpl({
           <p className="label-base flex items-center gap-1.5">
             <Camera size={13} />
             Photos
-            {(showIssue || tyre) && <span className="font-normal normal-case text-text-muted">(required)</span>}
+            {(showIssue || tyre) && <span className="font-normal normal-case text-text-muted">{photoRequired ? '(required)' : '(optional)'}</span>}
           </p>
           <PhotoUploader
             reportId={reportId}

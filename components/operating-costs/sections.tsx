@@ -30,7 +30,7 @@ const nf1 = new Intl.NumberFormat('en-AE', { maximumFractionDigits: 1 })
 const km = (v: number) => `${nf1.format(v)} km`
 /** "1,240 km from travel · 180 km estimated" */
 const kmNote = (f: FuelSummary) =>
-  f.km === 0 ? 'No business travel' : f.estimatedKm > 0 ? (f.legKm > 0 ? `${km(f.estimatedKm)} estimated (90 km per job)` : 'Estimated: no travel recorded (90 km per job)') : `From ${f.legs} travel leg${f.legs === 1 ? '' : 's'}`
+  f.km === 0 ? 'No business travel' : f.estimatedKm > 0 ? (f.legKm > 0 ? `${km(f.estimatedKm)} estimated (90 km per job)` : 'Estimated: route not known (90 km per job)') : `From ${f.legs} travel leg${f.legs === 1 ? '' : 's'}`
 
 // ── Tiles ────────────────────────────────────────────────────────────────────
 
@@ -150,7 +150,7 @@ function FuelExplainer({ ceo }: { ceo: boolean }) {
       <ul className="mt-1 max-w-[760px] list-disc space-y-1 pl-4 text-[12.5px] leading-snug text-text-secondary">
         <li>Justified business fuel = business km × the car’s fuel rate: that month’s pump price for its fuel ÷ its average (km per litre). A month without a price uses the last one; a car without an average uses a full tank’s cost ÷ its range; AED 0.40/km until a car is set.</li>
         <li>
-          Business km come from the travel each inspector records in their reports. A job day with no travel counts 90 km per job, marked{' '}
+          Business km are worked out from each day’s jobs: home, every job in order, then home. A day whose route isn’t known counts 90 km per job, marked{' '}
           <span className="font-semibold text-attention">estimated</span>.
         </li>
         {ceo && (

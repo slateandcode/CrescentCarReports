@@ -101,7 +101,8 @@ export function ProfitStatement({ data, period, closes }: { data: Pnl; period: P
             // v591: a Draft month's figures can still change; a Finalized one is locked and its figures frozen.
             <div className="flex flex-col items-start gap-1 sm:items-end">
               <ul aria-label="Month-end close" className="flex flex-wrap gap-1.5">
-                {CLOSE_BADGES.map(([area, label]) => {
+                {/* Marketing months are no longer finalized (Dec 2026); one finalized earlier still says so. */}
+                {CLOSE_BADGES.filter(([area]) => area !== 'marketing' || closes.marketing !== null).map(([area, label]) => {
                   const done = closes[area] !== null
                   return (
                     <li

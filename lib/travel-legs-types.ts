@@ -15,9 +15,6 @@ export const LEG_TYPE_LABELS: Record<LegType, string> = {
   other: 'Other',
 }
 
-/** "Where are you going next?" — the client's reasons, in their order (v310). */
-export const NEXT_REASONS: LegType[] = ['next_job', 'fuel', 'meal', 'prayer', 'waiting', 'personal', 'home']
-
 export interface TravelLeg {
   id: string
   inspector_id: string

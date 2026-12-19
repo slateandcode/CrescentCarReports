@@ -1,5 +1,6 @@
 import { IS_DEMO } from '@/lib/env'
 import { firstLegDate, getTravelLegs, type TravelLeg } from '@/lib/travel-legs'
+import { readRouteLegs } from '@/lib/auto-routes'
 import { POLICY } from '@/lib/scheduling'
 import type { FuelGrade, FuelPrice, InspectorCar } from '@/components/operating-costs/categories'
 
@@ -13,21 +14,23 @@ import type { FuelGrade, FuelPrice, InspectorCar } from '@/components/operating-
  *                      latest earlier month's price when the month has none;
  *                      else the full-tank cost ÷ its real-world range (025);
  *                      else AED 0.40. Per DAY: each day uses its own month's rate
- *   km per day       = Σ that inspector's travel legs that day (every leg counts:
- *                      home, fuel, meal, prayer, personal…) — or, on a day with
- *                      completed jobs but no legs recorded, 90 km per job,
- *                      flagged "estimated"
+ *   km per day       = Σ that inspector's travel legs that day: worked out from
+ *                      the day's jobs (lib/auto-routes.ts, home → jobs → home),
+ *                      or recorded: a trip the inspector started on My Jobs
+ *                      (lib/trips.ts), or the report's old Travel questions. A day with completed jobs and no legs (an
+ *                      older one, or a place we can't locate) counts 90 km per
+ *                      job, flagged "estimated"
  *   fuel allowance   = km × AED per km
  *
  * The estimate is per inspector-day, so a month that has no legs at all (before
- * the report's Travel card existed) falls back entirely to 90 km per job, and a
+ * travel was recorded) falls back entirely to 90 km per job, and a
  * month that switched over half-way mixes the two without double counting.
  * A "job" for the estimate is a car the person drove to: one they led, or did
  * alone.
  *
  * Trainees on training inspections (client mockup v338 / v456): the trainee
- * drives their OWN car to the session's job and records their own legs on
- * their training report (034 legs are per person per job). So:
+ * drives their OWN car to the session's job, so they have their own legs on it
+ * (legs are per person per job). So:
  *   • a trainee-day WITH recorded legs counts those legs, exactly like any
  *     inspector — their allowance covers that fuel, and Alaan recovery only
  *     takes what's above it;
@@ -237,6 +240,11 @@ const lastDay = (ym: string) => `${ym}-${String(new Date(Date.UTC(Number(ym.slic
  * don't cover — except the oldest demo month, which stays "estimated".
  */
 export async function readTravelLegs(opts: { from: string; to: string; inspectorId?: string; service?: boolean }): Promise<TravelLeg[]> {
+  const recorded = await readRecordedLegs(opts)
+  return IS_DEMO ? recorded : [...recorded, ...(await readRouteLegs(opts, recorded))]
+}
+
+async function readRecordedLegs(opts: { from: string; to: string; inspectorId?: string; service?: boolean }): Promise<TravelLeg[]> {
   if (opts.from > opts.to) return []
   if (IS_DEMO) {
     const [real, { demoTripLegs }] = await Promise.all([getTravelLegs(opts), import('./operating-costs-demo')])

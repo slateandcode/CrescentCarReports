@@ -5,6 +5,7 @@ import { fetchAll, isMissingSchema } from '@/lib/supabase/fetch-all'
 import { createClient, createServiceClient, isServiceConfigured } from '@/lib/supabase/server'
 import { addYm, dubaiToday, isYm, monthLabel, monthName, type MonthNav, type PayRole } from '@/lib/payroll'
 import { getScoredSections, getTemplate } from '@/lib/report-templates'
+import { isCustomItem } from '@/lib/report-items'
 import {
   CONDITION_LABEL,
   RECOMMENDATION_LABEL,
@@ -1181,6 +1182,7 @@ export function unansweredItems(pkg: PackageType, checklist: ChecklistData | nul
 /** True when a draft's checklist is still exactly the default-pass seed (nobody has touched it). */
 export function isUntouchedSeed(pkg: PackageType, checklist: ChecklistData | null | undefined): boolean {
   if (!checklist) return true
+  if (Object.values(checklist).some((s) => Object.keys(s ?? {}).some(isCustomItem))) return false
   const seed = seedDefaultChecklist(pkg)
   for (const section of getScoredSections(pkg)) {
     for (const item of section.items) {

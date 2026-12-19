@@ -3,7 +3,7 @@ import { createServiceClient } from '@/lib/supabase/server'
 import { IS_DEMO } from '@/lib/env'
 
 /**
- * Per-user cap on the two Groq-backed AI features, via the fixed-window
+ * Per-user cap on the Groq-backed AI features (and Google road distances, 'route'), via the fixed-window
  * `check_rate_limit` RPC from migration 014 (service-role only, atomic across
  * Netlify's stateless instances — the same primitive the public website uses).
  *
@@ -18,7 +18,7 @@ import { IS_DEMO } from '@/lib/env'
 const MAX_CALLS = 30
 const WINDOW_SECONDS = 600
 
-export async function allowAiCall(userId: string, feature: 'polish' | 'summary' | 'inquiry' | 'place'): Promise<boolean> {
+export async function allowAiCall(userId: string, feature: 'polish' | 'summary' | 'inquiry' | 'place' | 'route'): Promise<boolean> {
   if (IS_DEMO) return true
   try {
     const supabase = createServiceClient()

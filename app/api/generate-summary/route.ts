@@ -5,6 +5,7 @@ import { allowAiCall } from '@/lib/ai-rate-limit'
 import { createClient } from '@/lib/supabase/server'
 import { IS_DEMO } from '@/lib/env'
 import { getTemplate } from '@/lib/report-templates'
+import { itemsOf } from '@/lib/report-items'
 import {
   itemStatus,
   itemComment,
@@ -72,7 +73,7 @@ function buildDigest(report: InspectionReport): string {
   const issues: string[] = []
   for (const section of template.sections) {
     const state = report.checklist?.[section.id] || {}
-    for (const item of section.items) {
+    for (const item of itemsOf(section, state)) {
       const status = itemStatus(state[item.id])
       if (status === 'minor' || status === 'major') {
         const comment = itemComment(state[item.id])

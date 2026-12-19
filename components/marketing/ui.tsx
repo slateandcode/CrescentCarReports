@@ -5,7 +5,6 @@ import { BG, type ChartColor } from '@/components/home/charts'
 import type { Period } from '@/lib/overview'
 import { periodHref } from '@/lib/period-href'
 import { BusinessCrumb } from '@/components/business/PageHeader'
-import { AddCostButton } from './AddCostButton'
 
 /** Shared building blocks for the Business → Marketing pages (server-safe). */
 
@@ -112,24 +111,20 @@ export function StatGroup({ title, cols, children }: { title?: string; cols: key
   )
 }
 
-// Client mockup v515's order: the daily log, one page per ad channel, the overall summary —
-// then Spend (ours), where the charges are entered.
+// The daily log, one page per ad channel, then the overall summary.
 const TABS = [
   { key: 'inquiries', label: 'Daily inquiries', href: '/marketing/inquiries' },
   { key: 'google', label: 'Google Ads', href: '/marketing/channel/google' },
   { key: 'tiktok', label: 'TikTok Ads', href: '/marketing/channel/tiktok' },
   { key: 'meta', label: 'Meta Ads', href: '/marketing/channel/meta' },
   { key: 'overview', label: 'Overall summary', href: '/marketing' },
-  { key: 'spend', label: 'Spend', href: '/marketing/spend' },
 ] as const
 
 export type MarketingTab = (typeof TABS)[number]['key']
 
 /**
  * Breadcrumb + title + page controls, then the marketing tabs. `period`: the page's
- * selected period — every tab carries it (Daily inquiries too: it shows that period's
- * totals above the day), so switching tab keeps a Quarter a Quarter. `spendChannel`: Spend
- * opens on that channel (not Google). "Add cost" sits beside "Log inquiry" on every tab.
+ * selected period, carried by every tab, so switching tab keeps a Quarter a Quarter.
  * Phones: the tab row scrolls inside itself.
  */
 export function MarketingHeader({
@@ -137,18 +132,13 @@ export function MarketingHeader({
   controls,
   inquiriesToday,
   period,
-  spendChannel,
 }: {
   active: MarketingTab
   controls?: React.ReactNode
   inquiriesToday?: number
   period?: Pick<Period, 'kind' | 'anchor'>
-  spendChannel?: string
 }) {
-  const hrefOf = (t: (typeof TABS)[number]) => {
-    const base = t.key === 'spend' && spendChannel && spendChannel !== 'google' ? `${t.href}?channel=${spendChannel}` : t.href
-    return period ? periodHref(period.kind, period.anchor, base) : base
-  }
+  const hrefOf = (t: (typeof TABS)[number]) => (period ? periodHref(period.kind, period.anchor, t.href) : t.href)
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -158,7 +148,6 @@ export function MarketingHeader({
         </div>
         <div className="flex flex-wrap items-center gap-3">
           {controls}
-          <AddCostButton />
           <Link
             href="/marketing/inquiries?add=1"
             className="hidden items-center gap-2 rounded-xl bg-chart-2 px-4 py-2.5 text-[13px] font-semibold text-[#103C3B] transition hover:brightness-95 md:inline-flex"

@@ -3,34 +3,52 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { Banknote, Briefcase, CalendarDays, ChevronDown, ClipboardList, FileText, Fuel, LayoutDashboard, Settings, Wallet, type LucideIcon } from 'lucide-react'
+import { Banknote, Briefcase, CalendarDays, ChevronDown, ClipboardList, FileText, Fuel, LayoutDashboard, MessageSquare, Settings, Wallet, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { businessPagesFor } from '@/lib/business-pages'
 import { LinkPending } from './LinkPending'
-import { CountBadge, bookingsBadgeLabel, marketingBadgeLabel, useNavCounts } from '@/components/shell/NavCounts'
+import { CountBadge, DueDot, bookingsBadgeLabel, useNavCounts } from '@/components/shell/NavCounts'
 import type { Access } from '@/lib/auth'
 
-type NavItem = { href: string; label: string; icon: LucideIcon; show: Access[]; ceoLabel?: string }
+type NavItem = { href: string; label: string; icon: LucideIcon }
+
+const HOME: NavItem = { href: '/dashboard', label: 'Home', icon: LayoutDashboard }
+const REPORTS: NavItem = { href: '/reports', label: 'Reports', icon: FileText }
+const BOOKINGS: NavItem = { href: '/bookings', label: 'Bookings', icon: CalendarDays }
+const SETTINGS: NavItem = { href: '/settings', label: 'Settings', icon: Settings }
 
 /**
- * v456 roles: the CEO runs the business; the manager (Khalid) runs the console
- * AND inspects, so he gets both Bookings and his own My Jobs / My salary;
- * inspectors and trainees see their own work.
+ * Each role's menu, in order (client handover, Dec 2026). The CEO runs the
+ * business (its menu sits second, right after Home); the admin logs the
+ * inquiries and inspects; inspectors and trainees see their own work.
  */
-const NAV: NavItem[] = [
-  { href: '/dashboard', label: 'Home', icon: LayoutDashboard, show: ['ceo', 'manager', 'inspector'] },
-  { href: '/reports', label: 'Reports', icon: FileText, show: ['ceo', 'manager', 'inspector'] },
-  // v591: inspectors run Bookings too (not trainees — see `bookings`).
-  { href: '/bookings', label: 'Bookings', icon: CalendarDays, show: ['ceo', 'manager', 'inspector'] },
-  { href: '/my-jobs', label: 'My Jobs', icon: ClipboardList, show: ['manager', 'inspector'] },
-  // The manager sees his own cash inside Cash control (Business).
-  { href: '/cash', label: 'My cash', icon: Wallet, show: ['inspector'] },
-  // Their own car, company travel and fuel allowance (/operating-costs scopes to them).
-  { href: '/operating-costs', label: 'My costs', icon: Fuel, show: ['inspector'] },
-  { href: '/my-salary', label: 'My salary', icon: Banknote, show: ['manager', 'inspector'] },
-  // v591: no Training page — trainee reports are compared from Reports (↔ Compare).
-  { href: '/settings', label: 'Settings', icon: Settings, show: ['ceo', 'manager', 'inspector'] },
-]
+const NAV: Record<Access, NavItem[]> = {
+  ceo: [HOME, BOOKINGS, REPORTS, SETTINGS],
+  manager: [
+    HOME,
+    { href: '/marketing/inquiries', label: 'Inquiries', icon: MessageSquare },
+    { href: '/my-jobs', label: 'My jobs', icon: ClipboardList },
+    BOOKINGS,
+    REPORTS,
+    // Everyone's cash, the admin's own card first.
+    { href: '/cash', label: 'My cash', icon: Wallet },
+    { href: '/my-salary', label: 'My pay', icon: Banknote },
+    SETTINGS,
+  ],
+  inspector: [
+    HOME,
+    REPORTS,
+    // v591: inspectors run Bookings too (not trainees — see `bookings`).
+    BOOKINGS,
+    { href: '/my-jobs', label: 'My Jobs', icon: ClipboardList },
+    { href: '/cash', label: 'My cash', icon: Wallet },
+    // Their own car, company travel and fuel allowance (/operating-costs scopes to them).
+    { href: '/operating-costs', label: 'My costs', icon: Fuel },
+    { href: '/my-salary', label: 'My salary', icon: Banknote },
+    // v591: no Training page — trainee reports are compared from Reports (↔ Compare).
+    SETTINGS,
+  ],
+}
 
 const isActive = (pathname: string, href: string) => pathname === href || pathname.startsWith(href + '/')
 
@@ -42,8 +60,7 @@ export function DesktopNav({ access, bookings = true }: { access: Access; bookin
   const pathname = usePathname()
   // Admin action counts (lib/nav-counts.ts) — always 0 for inspectors.
   const counts = useNavCounts()
-  const items = NAV.filter((n) => n.show.includes(access) && (bookings || n.href !== '/bookings'))
-  const hasConsole = access !== 'inspector'
+  const items = NAV[access].filter((n) => bookings || n.href !== '/bookings')
   // Labels from xl up, icons + hover titles below. The header is capped at max-w-6xl, so for the
   // manager (console + his own work) the bar is measured: if it overflows, labels drop one at a
   // time (DROP_ORDER), never all at once — switching roles no longer wipes every label.
@@ -84,22 +101,20 @@ export function DesktopNav({ access, bookings = true }: { access: Access; bookin
     )
   return (
     <nav ref={navRef} className="hidden shrink-0 items-center gap-0.5 md:flex">
-      {items.map(({ href, label, ceoLabel, icon: Icon }, i) => {
-        const text = (access === 'ceo' && ceoLabel) || label
-        return (
+      {items.map(({ href, label, icon: Icon }, i) => (
           <span key={href} className="contents">
             {/* Tablets (md–lg): icons only, so the bar never runs off the screen. */}
-            <Link href={href} title={text} className={cn(linkCls(isActive(pathname, href)), 'relative')}>
+            <Link href={href} title={label} className={cn(linkCls(isActive(pathname, href)), 'relative')}>
               <LinkPending />
               <Icon size={16} className="relative" />
-              <span className={cn(labelCls(href), 'relative')}>{text}</span>
+              <span className={cn(labelCls(href), 'relative')}>{label}</span>
               {href === '/bookings' && <CountBadge n={counts.bookings} label={bookingsBadgeLabel(counts.bookings)} className="absolute -right-0.5 -top-0.5" />}
+              {href === '/marketing/inquiries' && <DueDot show={counts.marketing > 0} className="absolute right-1 top-1" />}
             </Link>
             {/* Business sits second, right after Home. */}
-            {hasConsole && i === 0 && <BusinessMenu access={access} pathname={pathname} linkCls={linkCls} labelCls={labelCls()} marketing={counts.marketing} />}
+            {access === 'ceo' && i === 0 && <BusinessMenu access={access} pathname={pathname} linkCls={linkCls} labelCls={labelCls()} />}
           </span>
-        )
-      })}
+      ))}
     </nav>
   )
 }
@@ -109,14 +124,11 @@ function BusinessMenu({
   pathname,
   linkCls,
   labelCls,
-  marketing,
 }: {
   access: Access
   pathname: string
   linkCls: (a: boolean) => string
   labelCls: string
-  /** Today's inquiries still waiting for a follow-up call (badge on the button + the Marketing row). */
-  marketing: number
 }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -139,7 +151,6 @@ function BusinessMenu({
         <Briefcase size={16} />
         <span className={labelCls}>Business</span>
         <ChevronDown size={14} className={cn('transition-transform', open && 'rotate-180')} />
-        <CountBadge n={marketing} label={marketingBadgeLabel(marketing)} className="absolute -right-0.5 -top-0.5" />
       </button>
       {open && (
         <div role="menu" className="absolute left-0 top-full z-40 mt-2 w-64 animate-scale-in rounded-2xl border border-border bg-card p-1.5 shadow-[0_12px_40px_rgba(0,0,0,0.18)]">
@@ -152,10 +163,7 @@ function BusinessMenu({
               className={cn('relative block rounded-xl px-3 py-2.5 transition-colors hover:bg-subtle', isActive(pathname, 'section' in p ? p.section : p.href) && 'bg-subtle')}
             >
               <LinkPending />
-              <span className="relative flex items-center gap-2 text-sm font-semibold text-text-primary">
-                {p.label}
-                {p.label === 'Marketing' && <CountBadge n={marketing} label={marketingBadgeLabel(marketing)} />}
-              </span>
+              <span className="relative block text-sm font-semibold text-text-primary">{p.label}</span>
               <span className="relative block text-xs text-text-muted">{p.sub}</span>
             </Link>
           ))}

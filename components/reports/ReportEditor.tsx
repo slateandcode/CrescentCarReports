@@ -9,20 +9,21 @@ import { validateForCompletion } from '@/lib/report-validation'
 import { saveReport, completeReport, reopenReport, type ReportPatch } from '@/app/(app)/reports/actions'
 import { deletePhoto, pathFromStorageUrl } from '@/lib/photo-client'
 import { PAINT_SECTION_ID } from '@/lib/issues'
+import { isCustomItem } from '@/lib/report-items'
 import type {
   InspectionReport,
   ChecklistData,
   ChecklistItemState,
-  PaintCondition,
   PhotoRef,
 } from '@/lib/report-types'
 import { cn } from '@/lib/utils'
 import { REGIONAL_SPECS, TRANSMISSIONS, FUEL_TYPES, EMIRATES, VEHICLE_PLACEHOLDERS } from '@/lib/options'
 import { BOOKABLE_TIMES, timeLabel } from '@/lib/booking-types'
 import type { JobContext } from '@/lib/report-job'
-import { JobContextCard, SourcePrompt, TravelCard } from './JobCards'
+import { JobContextCard, SourcePrompt } from './JobCards'
 import { StrictStatus } from './StatusControl'
 import { itemStatus } from '@/lib/report-utils'
+import { ReportSearch, SectionBar, TabPanel, tabOf, tabsFor, type SearchHit, type SectionTab } from './ReportSections'
 import { SectionAccordion } from './SectionAccordion'
 import { ChecklistSection } from './ChecklistSection'
 import { FinalRecommendationForm } from './FinalRecommendationForm'
@@ -140,16 +141,15 @@ export function ReportEditor({
   inspectorName: string
   canDelete?: boolean
   /**
-   * The booking behind this report (v456): shown as read-only context, the one
-   * missing customer detail (source) and the Travel card. `job.locked` = the
-   * booking fields can't be retyped by an inspector.
+   * The booking behind this report (v456): shown as read-only context, plus the
+   * one missing customer detail (source). `job.locked` = the booking fields
+   * can't be retyped by an inspector.
    */
   job?: JobContext | null
 }) {
   const locked = Boolean(job?.locked)
   const [sourceSaved, setSourceSaved] = useState(!job?.needsSource)
   const [savedSource, setSavedSource] = useState<string | null>(null)
-  const [travelSaved, setTravelSaved] = useState(Boolean(job?.travel.incoming && job?.travel.outgoing))
   const template = useMemo(() => getTemplate(report.package_type), [report.package_type])
   // Fixed at creation (migration 022) — not part of the form, so it needs no
   // memo dependency on anything the inspector can change.
@@ -492,7 +492,7 @@ export function ReportEditor({
   // On mount, surface any local-storage draft left by a previous session on this
   // device (a reload/crash/force-close before the work reached the server). Only
   // offer it if it actually differs from what the server returned this load.
-  // ONCE per mount: the Job / Travel cards' saves refresh the page (router.refresh
+  // ONCE per mount: the Job card's save refreshes the page (router.refresh
   // + revalidatePath), which hands in a new `report` and so a new initialForm. Re-
   // running then compared THIS session's not-yet-saved edits with the server copy,
   // raised a false "edits from a previous session" banner and stopped the backup
@@ -558,12 +558,20 @@ export function ReportEditor({
     (
       sectionId: string,
       itemId: string,
-      next: ChecklistItemState | ((prev: ChecklistItemState) => ChecklistItemState),
+      // null takes an issue the inspector added off the report.
+      next: ChecklistItemState | null | ((prev: ChecklistItemState) => ChecklistItemState),
     ) => {
       setForm((prev) => {
         const section = prev.checklist[sectionId] || {}
+        if (next === null) {
+          const rest = { ...section }
+          delete rest[itemId]
+          return { ...prev, checklist: { ...prev.checklist, [sectionId]: rest } }
+        }
         const current = section[itemId] || {}
         const value = typeof next === 'function' ? next(current) : next
+        // A photo or AI text that lands after its issue was removed has nowhere to go.
+        if (isCustomItem(itemId) && !value.title) return prev
         let nextSection = { ...section, [itemId]: value }
 
         // Tyre spec auto-copy (brief item 7): when the FIRST tyre's manufacturer /
@@ -602,33 +610,49 @@ export function ReportEditor({
     },
     [],
   )
-  const setPaint = useCallback((panelId: string, condition: PaintCondition) => {
-    setForm((prev) => ({
-      ...prev,
-      checklist: {
-        ...prev.checklist,
-        [PAINT_SECTION_ID]: {
-          ...(prev.checklist[PAINT_SECTION_ID] || {}),
-          [panelId]: { paint: condition },
-        },
-      },
-    }))
+
+  // ─── sections (one shown at a time) ─────────────────────────────────────
+  const tabs = useMemo(() => tabsFor(template), [template])
+  const [tab, setTab] = useState<SectionTab>('Details')
+  const [visits, setVisits] = useState<Partial<Record<SectionTab, number>>>({ Details: 0 })
+  const navRef = useRef<HTMLDivElement>(null)
+  const pageRef = useRef<HTMLDivElement>(null)
+  // Where to land once the tab is on screen: a check the search picked, the problem list, or just the top.
+  const [landing, setLanding] = useState<{ anchor: string | null } | null>(null)
+
+  const openTab = useCallback((next: SectionTab, anchor: string | null = null) => {
+    setTab(next)
+    setVisits((v) => ({ ...v, [next]: (v[next] ?? 0) + 1 }))
+    setLanding({ anchor })
   }, [])
+
+  useEffect(() => {
+    if (!landing) return
+    const target = landing.anchor ? pageRef.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(landing.anchor)}"]`) : null
+    if (!target) {
+      // The bar doesn't follow the page: bring it back when it was scrolled away.
+      const bar = navRef.current
+      if (bar && bar.getBoundingClientRect().top < 0) bar.scrollIntoView()
+      return
+    }
+    target.scrollIntoView({ block: target.offsetHeight < window.innerHeight * 0.6 ? 'center' : 'start' })
+    target.classList.add('found')
+    const t = setTimeout(() => target.classList.remove('found'), 2200)
+    return () => {
+      clearTimeout(t)
+      target.classList.remove('found')
+    }
+  }, [landing])
+
+  function fail(message: string) {
+    setCompleteError(message)
+    openTab('Summary', 'problems')
+  }
 
   async function onComplete() {
     setCompleteError(null)
-    const candidate = { ...report, ...form, status } as InspectionReport
-    const local = validateForCompletion(candidate)
-    const jobErrors = [
-      job && !sourceSaved && 'Record how the customer found us (top of the report).',
-      // Owed by whoever drove there (the trainee on their training report), and only once 034 exists.
-      job?.travelOwed && !travelSaved && 'Save your travel (where you came from and where you’re going next).',
-      unanswered > 0 && `Answer every check — ${unanswered} still to answer.`,
-    ].filter((e): e is string => Boolean(e))
-    if (!local.ok || jobErrors.length) {
-      setCompleteError([...jobErrors, ...(local.ok ? [] : local.errors)].join(' '))
-      return
-    }
+    // What's missing is listed on Summary: go there instead of repeating it.
+    if (problems.length) return openTab('Summary', 'problems')
     setCompleting(true)
     // Wait for any autosave already in flight to settle so the final save below
     // isn't coalesced into a spurious failure, then persist the latest snapshot.
@@ -650,7 +674,7 @@ export function ReportEditor({
     }
     if (!saved) {
       setCompleting(false)
-      setCompleteError(
+      fail(
         conflictRef.current
           ? 'This report was changed elsewhere. Reload to get the latest version.'
           : 'Could not save before completing. Try again.',
@@ -669,7 +693,7 @@ export function ReportEditor({
     }
     setCompleting(false)
     if (!result.ok) {
-      setCompleteError(result.error || 'Could not complete the report.')
+      fail(result.error || 'Could not complete the report.')
       return
     }
     // The completion UPDATE moved the row's updated_at (DB trigger) — re-adopt it
@@ -694,7 +718,7 @@ export function ReportEditor({
     }
     setCompleting(false)
     if (!result.ok) {
-      setCompleteError(result.error || 'Could not reopen the report.')
+      fail(result.error || 'Could not reopen the report.')
       return
     }
     // Same as onComplete: the reopen UPDATE moved updated_at — re-adopt it so the
@@ -709,12 +733,18 @@ export function ReportEditor({
   const unanswered = training
     ? template.sections.reduce((n, sec) => n + sec.items.filter((it) => !itemStatus(form.checklist[sec.id]?.[it.id])).length, 0)
     : 0
+  /** Everything the report still needs before it can be completed. */
+  const problems = [
+    job && !sourceSaved && 'Record how the customer found us (in Details).',
+    unanswered > 0 && `Answer every check — ${unanswered} still to answer.`,
+    ...(validation.ok ? [] : validation.errors),
+  ].filter((e): e is string => Boolean(e))
 
   return (
     // Every uploader / adjuster below retires replaced files into this editor's
     // deferred cleanup queue instead of deleting them on the spot.
     <PhotoCleanupContext.Provider value={retirePhoto}>
-    <div className="pb-36">
+    <div ref={pageRef} className="pb-36">
       <ReportTopBar
         reference={report.report_reference}
         pkg={report.package_type}
@@ -744,8 +774,44 @@ export function ReportEditor({
         </div>
       )}
 
-      <div className="mt-4 space-y-3">
-        {/* The job behind the report (v456): context, the one missing customer detail, travel. */}
+      {/* Optimistic-concurrency conflict: another tab/user saved over us.
+          Autosave is frozen — the inspector must reload to get the latest. */}
+      {conflict && (
+        <div className="mt-3 rounded-card border border-fail/30 bg-fail-muted p-3 text-sm text-fail">
+          <p className="font-semibold">This report was changed elsewhere.</p>
+          <p className="mt-0.5">
+            Saving is paused to avoid overwriting those changes.{' '}
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="font-semibold underline underline-offset-2"
+            >
+              Reload
+            </button>{' '}
+            to get the latest version.
+          </p>
+          <p className="mt-1 text-xs">
+            Don&apos;t worry — your work is backed up on this device. After reloading you&apos;ll
+            be offered to restore anything that wasn&apos;t saved yet.
+          </p>
+        </div>
+      )}
+
+      <div ref={navRef} className="scroll-mt-28 md:scroll-mt-[150px]">
+        <ReportSearch template={template} checklist={form.checklist} onPick={(hit: SearchHit) => openTab(hit.tab, hit.anchor)} />
+        <SectionBar tabs={tabs} current={tab} onPick={openTab} />
+      </div>
+
+      {training && tab !== 'Details' && (
+        <p className={cn('mb-3 rounded-card border px-3 py-2.5 text-sm', unanswered ? 'border-attention/40 bg-attention-muted text-text-primary' : 'border-pass/30 bg-pass-muted text-text-primary')}>
+          {unanswered
+            ? `Training inspection — answer every check (Pass, Minor or Major). ${unanswered} still to answer.`
+            : 'Training inspection — every check answered.'}
+        </p>
+      )}
+
+      <TabPanel name="Details" current={tab} visits={visits}>
+        {/* The job behind the report (v456): context and the one missing customer detail. */}
         {/* A source saved just now shows on the Job card at once; the refresh
             SourcePrompt triggers then swaps in the server's copy. */}
         {job && <JobContextCard job={savedSource && !job.source ? { ...job, source: savedSource } : job} />}
@@ -758,13 +824,13 @@ export function ReportEditor({
             }}
           />
         )}
-        {job?.travel.ready && <TravelCard job={job} reportId={report.id} disabled={status === 'completed' && locked} onSaved={setTravelSaved} />}
 
         {/* 1. Report Setup */}
         <SectionAccordion
           title="Report Setup"
           subtitle="Package, schedule and main vehicle photo"
           icon={<Settings2 size={18} />}
+          anchor="setup"
           defaultOpen
         >
           <div className="space-y-4">
@@ -869,7 +935,7 @@ export function ReportEditor({
         </SectionAccordion>
 
         {/* 2. Customer Details */}
-        <SectionAccordion title="Customer Details" subtitle={locked ? 'From the booking' : undefined} icon={<User size={18} />}>
+        <SectionAccordion title="Customer Details" subtitle={locked ? 'From the booking' : undefined} icon={<User size={18} />} anchor="customer">
           <div className="space-y-3">
             <TextField
               label="Customer name"
@@ -902,7 +968,7 @@ export function ReportEditor({
         </SectionAccordion>
 
         {/* 3. Vehicle Details */}
-        <SectionAccordion title="Vehicle Details" icon={<Car size={18} />} defaultOpen>
+        <SectionAccordion title="Vehicle Details" icon={<Car size={18} />} anchor="vehicle" defaultOpen>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <TextField
               label="Vehicle make"
@@ -1003,21 +1069,13 @@ export function ReportEditor({
           </div>
         </SectionAccordion>
 
-        {/* 4. Guided inspection */}
-        {training && (
-          <p className={cn('rounded-card border px-3 py-2.5 text-sm', unanswered ? 'border-attention/40 bg-attention-muted text-text-primary' : 'border-pass/30 bg-pass-muted text-text-primary')}>
-            {unanswered
-              ? `Training inspection — answer every check (Pass, Minor or Major). ${unanswered} still to answer.`
-              : 'Training inspection — every check answered.'}
-          </p>
-        )}
-        <StrictStatus.Provider value={training}>
-        <div className="pt-1">
-          <h2 className="mb-2 flex items-center gap-2 px-1 text-sm font-bold uppercase tracking-wide text-text-secondary">
-            <ClipboardList size={16} className="text-accent" /> Inspection · {template.sections.length} sections
-          </h2>
-          <div className="space-y-3">
-            {template.sections.map((section) => (
+      </TabPanel>
+
+      {/* 4. Guided inspection */}
+      <StrictStatus.Provider value={training}>
+        {tabs.filter((t) => t !== 'Details' && t !== 'Summary').map((t) => (
+          <TabPanel key={t} name={t} current={tab} visits={visits}>
+            {template.sections.filter((s) => tabOf(s.id) === t).map((section) => (
               <ChecklistSection
                 key={section.id}
                 reportId={report.id}
@@ -1031,17 +1089,17 @@ export function ReportEditor({
                     ? form.checklist[PAINT_SECTION_ID] || EMPTY_SECTION_STATE
                     : undefined
                 }
-                onPaintChange={section.kind === 'exterior' ? setPaint : undefined}
               />
             ))}
-          </div>
-        </div>
-        </StrictStatus.Provider>
+          </TabPanel>
+        ))}
+      </StrictStatus.Provider>
 
+      <TabPanel name="Summary" current={tab} visits={visits}>
         {/* Photo galleries — split into Exterior + Interior so inspectors upload
             in an organised way. Both are required to mark the report completed
             (see validateForCompletion). */}
-        <SectionAccordion title="Exterior Photos" subtitle="Required — outside of the vehicle" icon={<Car size={18} />} defaultOpen>
+        <SectionAccordion title="Exterior Photos" subtitle="Required — outside of the vehicle" icon={<Car size={18} />} anchor="photos-exterior" defaultOpen>
           <PhotoUploader
             reportId={report.id}
             photos={form.photos.filter((p) => p.sectionId === 'gallery-exterior')}
@@ -1052,7 +1110,7 @@ export function ReportEditor({
             label="Add photo"
           />
         </SectionAccordion>
-        <SectionAccordion title="Interior Photos" subtitle="Required — inside the cabin" icon={<Armchair size={18} />} defaultOpen>
+        <SectionAccordion title="Interior Photos" subtitle="Required — inside the cabin" icon={<Armchair size={18} />} anchor="photos-interior" defaultOpen>
           <PhotoUploader
             reportId={report.id}
             photos={form.photos.filter((p) => p.sectionId === 'gallery-interior')}
@@ -1069,6 +1127,7 @@ export function ReportEditor({
           title="Final Recommendation & Inspector Summary"
           subtitle={template.recommendationEnabled ? 'Recommendation and summary' : 'Inspector summary'}
           icon={<ClipboardList size={18} />}
+          anchor="final"
           defaultOpen
         >
           <FinalRecommendationForm
@@ -1101,11 +1160,12 @@ export function ReportEditor({
         </SectionAccordion>
 
         {/* Completion checklist */}
-        {status !== 'completed' && !validation.ok && (
+        <div data-item="problems" className="space-y-3 empty:hidden">
+        {status !== 'completed' && problems.length > 0 && (
           <div className="rounded-card border border-attention/30 bg-attention-muted p-3 text-sm text-attention">
             <p className="font-semibold">To mark completed:</p>
             <ul className="mt-1 list-inside list-disc space-y-0.5">
-              {validation.errors.map((e) => (
+              {problems.map((e) => (
                 <li key={e}>{e}</li>
               ))}
             </ul>
@@ -1116,29 +1176,7 @@ export function ReportEditor({
             {completeError}
           </div>
         )}
-
-        {/* Optimistic-concurrency conflict: another tab/user saved over us.
-            Autosave is frozen — the inspector must reload to get the latest. */}
-        {conflict && (
-          <div className="rounded-card border border-fail/30 bg-fail-muted p-3 text-sm text-fail">
-            <p className="font-semibold">This report was changed elsewhere.</p>
-            <p className="mt-0.5">
-              Saving is paused to avoid overwriting those changes.{' '}
-              <button
-                type="button"
-                onClick={() => window.location.reload()}
-                className="font-semibold underline underline-offset-2"
-              >
-                Reload
-              </button>{' '}
-              to get the latest version.
-            </p>
-            <p className="mt-1 text-xs">
-              Don&apos;t worry — your work is backed up on this device. After reloading you&apos;ll
-              be offered to restore anything that wasn&apos;t saved yet.
-            </p>
-          </div>
-        )}
+        </div>
 
         {/* Danger zone — admin only (deletion renumbers everyone's references). */}
         {canDelete && (
@@ -1152,7 +1190,7 @@ export function ReportEditor({
             <DeleteReportButton id={report.id} reference={report.report_reference} variant="editor" />
           </div>
         )}
-      </div>
+      </TabPanel>
 
       <StickyReportActions
         reportId={report.id}

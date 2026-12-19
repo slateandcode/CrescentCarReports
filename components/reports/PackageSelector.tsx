@@ -77,7 +77,7 @@ export function PackageSelector() {
   return (
     <div className="space-y-4">
       <p className="text-[13.5px] leading-relaxed text-text-secondary">
-        Booked customers start their report from <span className="font-semibold text-text-primary">My Jobs</span> — price, payment and travel come with the job. Use this page for walk-ins.
+        Booked customers start their report from <span className="font-semibold text-text-primary">My Jobs</span> — package, price and payment come with the job. Use this page for walk-ins.
       </p>
       {error && (
         <p className="rounded-card border border-fail/30 bg-fail-muted px-4 py-3 text-[13px] font-medium text-fail" role="alert">

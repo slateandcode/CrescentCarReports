@@ -9,7 +9,7 @@ import { B2B_ACCOUNTS, isB2B } from '@/lib/b2b-accounts'
  * Walk-in jobs (decision D1: money lives on the job, every customer report
  * links to one). A report started from "Choose a package" without a booking
  * creates its job here: the price, how the customer paid, the inspector and
- * today's time. Revenue, cash custody, the source question and the Travel card
+ * today's time. Revenue, cash custody, the source question
  * then work as for any booked job. The customer and vehicle are copied from
  * the report when it's completed (syncWalkInJob).
  *
