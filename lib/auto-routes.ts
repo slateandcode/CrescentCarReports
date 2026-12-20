@@ -14,7 +14,7 @@ import type { LegType, TravelLeg } from './travel-legs-types'
  */
 
 /** First day routes are worked out. Earlier days keep the figures they already had. */
-export const AUTO_ROUTE_FROM = '2026-12-19'
+export const AUTO_ROUTE_FROM = '2026-12-20'
 
 interface Place {
   label: string
