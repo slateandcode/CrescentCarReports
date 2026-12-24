@@ -9,8 +9,7 @@ import { Segmented } from '@/components/marketing/Segmented'
 import { DASH, aed, aedSigned, compact, num, niceStep, pct } from './format'
 
 /**
- * Monthly history (Figma 91:2 chart, 97:2 table; the table first, as in the
- * client's v515). Each month's bar is its
+ * Monthly history (Figma 91:2 chart, 97:2 table; the chart first, Dec 2026). Each month's bar is its
  * revenue split into costs (orange, from zero) and profit kept (green on top).
  * In a loss month the costs bar rises above the revenue marker and the loss
  * hangs below zero in red. Months without data stay blank. Every month's name
@@ -37,7 +36,7 @@ export function MonthByMonth({
   allTime: boolean
   currentYear: boolean
 }) {
-  const [view, setView] = useState<View>('table')
+  const [view, setView] = useState<View>('chart')
   const first = months.findIndex((m) => m.hasData)
   const lastPast = months.reduce((a, m, i) => (m.future ? a : i), -1)
   const visible = first < 0 ? months.filter((m) => !m.future) : months.slice(first, lastPast + 1)
@@ -63,8 +62,8 @@ export function MonthByMonth({
           value={view}
           onChange={setView}
           options={[
-            { value: 'table', label: 'Table' },
             { value: 'chart', label: 'Chart' },
+            { value: 'table', label: 'Table' },
           ]}
         />
       </div>

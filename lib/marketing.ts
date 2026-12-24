@@ -175,7 +175,10 @@ function jobRevenue(b: RevenueFields): number {
  * deposit (paid on the link) plus the balance when that was paid online too;
  * before migration 024 a 'paid' booking was a website (Stripe) checkout.
  */
-function cardPaidOf(b: BookingRow, revenue: number): number {
+export function cardPaidOf(
+  b: Pick<BookingRow, 'payment_method' | 'payment_status' | 'balance_paid_at' | 'balance_method' | 'amount_paid' | 'deposit_aed'>,
+  revenue: number,
+): number {
   const m = b.payment_method ?? null
   // 'manual' = paid outside Stripe: bookings from before 024 default to 'online' but were cash / transfer.
   if (m === 'online') return b.payment_status === 'manual' ? 0 : revenue

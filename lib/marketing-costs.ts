@@ -8,7 +8,7 @@ import { normCar, type InspectorCar } from '@/components/operating-costs/categor
 import { readFuelPrices } from '@/lib/fuel-prices'
 import { alaanByHalf, getAlaanHalves } from '@/lib/alaan'
 import { halfKey } from '@/lib/alaan-types'
-import { CARD_FEE_RATE } from './marketing-types'
+import { cardFeeOf } from './marketing-types'
 import { lineOfDay } from './marketing-halves'
 
 /**
@@ -22,7 +22,7 @@ import { lineOfDay } from './marketing-halves'
  *                 the mockup's inspectionBusinessDistance rule.
  *   commission  = the primary (assigned) inspector's rate per car from Payroll's
  *                 settings in force that month; a trainee earns 0 (lib/payroll.ts).
- *   card fee    = 2.9 % of what was paid by card / online.
+ *   card fee    = 2.9 % + AED 1 of what was paid by card / online.
  *   salik       = the half month's Salik & parking from the Alaan statement,
  *                 shared equally between the cars inspected in that half
  *                 (lib/alaan.ts); null until that half's spend is typed in.
@@ -137,7 +137,7 @@ export async function getJobCosts(jobs: CostableJob[]): Promise<Map<string, JobC
     const s = j.inspectorId ? settingFor(settings, j.inspectorId, j.date.slice(0, 7)) : null
     const trainee = s?.pay_role === 'trainee'
     const commission = !j.inspectorId || trainee ? 0 : Math.round(s?.commission_rate_aed ?? 0)
-    const cardFee = Math.round(Math.max(0, j.cardPaid) * CARD_FEE_RATE)
+    const cardFee = Math.round(cardFeeOf(j.cardPaid))
     const half = alaan.get(halfKey(j.date.slice(0, 7), lineOfDay(j.date)))
     const salik = half?.recorded ? half.extrasPerCar : null
     out.set(j.id, {

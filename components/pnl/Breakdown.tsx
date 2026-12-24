@@ -3,6 +3,7 @@ import { cn } from '@/lib/utils'
 import { MARKETING_PARTS, type Pnl } from '@/lib/pnl'
 import type { Period } from '@/lib/overview'
 import type { CloseArea, MonthClose } from '@/lib/month-close'
+import { CARD_FEE_FIXED, CARD_FEE_RATE } from '@/lib/marketing-types'
 import { aed, aedPlain, pct } from './format'
 import { pnlLinks } from './links'
 
@@ -12,7 +13,8 @@ const ROW = 'flex items-baseline justify-between gap-4'
 /**
  * "<Period> profit statement" (client v515, in our style): total revenue
  * composed of its sources, then each cost group — marketing by channel and
- * cost type, payroll into salaries, commission and bonuses, operating
+ * cost type, payroll into salaries, commission and bonuses, the payment
+ * gateway's fees, operating
  * costs into the route-based company fuel and each cost category — then total
  * expenses and net profit. Group totals sit right on the group row, parts
  * indented and lighter underneath. As in the client's statement, marketing
@@ -70,6 +72,14 @@ export function ProfitStatement({ data, period, closes }: { data: Pnl; period: P
             ['Bonuses / deductions', p.adjustments],
           ]
         : [],
+    },
+    {
+      key: 'fees',
+      title: 'Less payment gateway fees',
+      href: to.operating,
+      total: l.paymentFees,
+      missing: '',
+      parts: l.paymentFees ? [[`Stripe: ${+(CARD_FEE_RATE * 100).toFixed(2)}% + AED ${CARD_FEE_FIXED} on each card payment (B2B is bank transfer, no fee)`, l.paymentFees]] : [],
     },
     {
       key: 'operating',

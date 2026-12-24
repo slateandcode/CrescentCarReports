@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf'
 import autoTable, { type CellHookData, type UserOptions } from 'jspdf-autotable'
 import type { ChannelMetrics, DailySeries, Lifetime, MonthReportData, PeriodRecord, PeriodRecords } from './marketing'
-import { AD_CHANNELS, CARD_FEE_RATE, QUALITY_LABEL, formatPhone, type AdChannel } from './marketing-types'
+import { AD_CHANNELS, CARD_FEE_FIXED, CARD_FEE_RATE, QUALITY_LABEL, formatPhone, type AdChannel } from './marketing-types'
 import { LEAD_QUALITY_LABEL, dayLabel, viewDays, viewLong, viewShort, type MonthView, type ReportWho } from './marketing-halves'
 
 /**
@@ -438,7 +438,7 @@ export function monthReportPdf(d: MonthReportData): Blob {
   heading('Direct inspection costs')
   r.line('Fuel', less(m.fuel), 'plain')
   r.line('Inspector commission', less(m.commission), 'plain')
-  r.line(`Card processing (${(CARD_FEE_RATE * 100).toFixed(1)}% of card / online payments)`, less(m.cardFees), 'plain')
+  r.line(`Card processing (${(CARD_FEE_RATE * 100).toFixed(1)}% + AED ${CARD_FEE_FIXED} per card payment)`, less(m.cardFees), 'plain')
   r.line('Salik & parking (from the Alaan statement)', less(m.salik), 'plain')
   r.line('Total inspection costs', aed(m.inspectionCost ?? 0), 'bold')
   r.y += 2

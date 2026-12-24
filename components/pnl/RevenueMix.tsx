@@ -9,7 +9,7 @@ import { aed, compact, num, pct } from './format'
 
 /**
  * Revenue mix donut (Figma 91:2): by where the customer came from — Google,
- * TikTok, Meta, Other, Alpha (the client's v329 grouping) — or by package.
+ * TikTok, Meta, Referral, Other and each B2B account — or by package.
  */
 
 type View = 'source' | 'package'
@@ -26,6 +26,7 @@ const COLOR: Record<string, ChartColor> = {
   google: 'chart-1',
   tiktok: 'chart-5',
   meta: 'chart-4',
+  referral: 'chart-3',
   other: 'chart-6',
   alpha: 'chart-2',
   cashandcars: 'chart-7',
@@ -100,7 +101,7 @@ export function RevenueMix({
           ))}
         </ul>
       </div>
-      {view === 'source' && <p className="mt-4 text-[11.5px] text-text-secondary">Other = referrals, direct / WhatsApp, other and bookings with no source recorded. Alpha and Cash & Cars = B2B jobs.</p>}
+      {view === 'source' && <p className="mt-4 text-[11.5px] leading-snug text-text-secondary">Alpha and Cash & Cars are B2B jobs. Other = bookings with no source recorded, and customer invoices.</p>}
     </Card>
   )
 }

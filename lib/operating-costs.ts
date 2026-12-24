@@ -425,6 +425,35 @@ export async function getOperatingCostsByMonth(year: number): Promise<{ month: s
   })
 }
 
+/** One running cost of a month: the P&L forecast's "Fixed costs". */
+export interface FixedCostLine {
+  key: string
+  label: string
+  amount: number
+  /** Paid every month (a monthly cost, or one of the regular bills), not a one-off. */
+  recurring: boolean
+}
+
+/**
+ * The costs charged in [start, end), line by line, regular ones first. Salik and
+ * parking are left out: they belong to the cost of an inspection.
+ */
+export async function getFixedCostLines(start: string, end: string): Promise<FixedCostLine[]> {
+  const lines = new Map<string, FixedCostLine>()
+  for (const c of await readCosts(end)) {
+    if (isAlaanCost(c)) continue
+    const times = occurrences(c, start, end).length
+    if (!times) continue
+    const label = c.description.trim() || 'Other'
+    const recurring = c.recurrence === 'monthly' || billOf(c) !== null
+    const key = `${recurring ? 'r' : 'o'}:${c.category}:${label.toLowerCase()}`
+    const line = lines.get(key) ?? { key, label, amount: 0, recurring }
+    line.amount = Math.round((line.amount + times * c.amount_aed) * 100) / 100
+    lines.set(key, line)
+  }
+  return [...lines.values()].filter((l) => l.amount !== 0).sort((a, b) => Number(b.recurring) - Number(a.recurring) || b.amount - a.amount)
+}
+
 /** YYYY-MM of the first inspection, cost or Alaan entry — the period picker's floor. */
 export async function getFirstOperatingMonth(): Promise<string | null> {
   let firstCost: string | undefined

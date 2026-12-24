@@ -1,5 +1,5 @@
 import type { ChannelMetrics } from '@/lib/marketing'
-import { CARD_FEE_RATE } from '@/lib/marketing-types'
+import { CARD_FEE_FIXED, CARD_FEE_RATE } from '@/lib/marketing-types'
 import { cn } from '@/lib/utils'
 import { Card, CardTitle, aed, num } from './ui'
 
@@ -34,7 +34,7 @@ export function ContributionBreakdown({ m: metrics, label, google, showPay = tru
         },
         // Commission is pay — only the CEO sees it on its own line (v456); the manager sees it inside "Inspector pay & fuel".
         ...(showPay ? [{ label: 'Inspector commission', sub: per(m.commission) ?? 'Per car, from Payroll (trainees earn none)', value: m.commission }] : []),
-        { label: 'Card processing', sub: `${(CARD_FEE_RATE * 100).toFixed(1)}% of card / online payments`, value: m.cardFees },
+        { label: 'Card processing', sub: `${(CARD_FEE_RATE * 100).toFixed(1)}% + AED ${CARD_FEE_FIXED} per card payment`, value: m.cardFees },
         { label: 'Salik & parking', sub: 'From the Alaan statement', value: m.salik },
       ],
       total: { label: 'Total inspection costs', value: m.inspectionCost },

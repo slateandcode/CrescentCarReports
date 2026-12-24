@@ -931,29 +931,42 @@ export async function getPayrollPartsByMonth(fromYm: string | null, toYm: string
   return out
 }
 
+/** One person's pay, as the P&L forecast starts from it. */
+export interface ForecastPerson {
+  id: string
+  name: string
+  base: number
+  /** AED per car. */
+  commission: number
+  trainee: boolean
+  /** The admin (is_manager). */
+  admin: boolean
+}
+
 /**
- * The P&L what-if's payroll basis (v325 forecastPayrollForJobs): the month's
- * fixed salaries, plus the average per-car commission across inspectors, so
- * forecast payroll = fixed + inspections × average commission. Null before
- * any pay settings exist.
+ * The P&L forecast's pay basis: everyone on payroll with their base salary and
+ * commission per car in force in `ym`, and the average commission across the
+ * people who earn one. Null before any pay settings exist.
  */
-export async function getPayrollForecastBasis(ym: string): Promise<{ fixed: number; avgCommission: number } | null> {
+export async function getPayrollForecastBasis(ym: string): Promise<{ avgCommission: number; people: ForecastPerson[] } | null> {
   const c = IS_DEMO ? null : await db()
-  const [settings, people] = await Promise.all([readSettings(c), readPeople(c)])
+  const [settings, team] = await Promise.all([readSettings(c), readPeople(c)])
   if (!firstSettingsMonth(settings)) return null
-  const suspended = new Set(people.filter((p) => p.status === 'suspended').map((p) => p.id))
+  const byId = new Map(team.map((p) => [p.id, p]))
   const ids = new Set<string>()
   for (const s of settings) if (s.effective_from <= `${ym}-01`) ids.add(s.inspector_id)
-  for (const p of people) if (p.role === 'inspector' && p.status === 'active') ids.add(p.id)
-  let fixed = 0
+  for (const p of team) if (p.role === 'inspector' && p.status === 'active') ids.add(p.id)
+  const people: ForecastPerson[] = []
   const rates: number[] = []
   for (const id of ids) {
-    if (suspended.has(id)) continue
+    const p = byId.get(id)
+    if (p?.status === 'suspended') continue
     const s = settingFor(settings, id, ym)
-    fixed += s?.base_salary_aed ?? 0
-    if (s && s.pay_role !== 'trainee') rates.push(s.commission_rate_aed)
+    const trainee = s?.pay_role === 'trainee'
+    if (s && !trainee) rates.push(s.commission_rate_aed)
+    people.push({ id, name: p?.full_name ?? 'Inspector', base: round2(s?.base_salary_aed ?? 0), commission: trainee ? 0 : round2(s?.commission_rate_aed ?? 0), trainee, admin: !!p?.is_manager })
   }
-  return { fixed: round2(fixed), avgCommission: rates.length ? round2(rates.reduce((a, b) => a + b, 0) / rates.length) : 0 }
+  return { avgCommission: rates.length ? round2(rates.reduce((a, b) => a + b, 0) / rates.length) : 0, people }
 }
 
 /** One inspected car as Payroll counts it: who led it, and what that person earned for it. */

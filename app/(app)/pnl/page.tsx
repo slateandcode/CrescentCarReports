@@ -10,18 +10,35 @@ import { PnlHero } from '@/components/pnl/Hero'
 import { Waterfall } from '@/components/pnl/Waterfall'
 import { PerInspection, ProfitStatement } from '@/components/pnl/Breakdown'
 import { RevenueMix } from '@/components/pnl/RevenueMix'
-import { WhatIf } from '@/components/pnl/WhatIf'
+import { ForecastSuite } from '@/components/pnl/ForecastSuite'
 import { MonthByMonth } from '@/components/pnl/MonthByMonth'
-import { Fold } from '@/components/pnl/Fold'
+import { Section } from '@/components/pnl/Section'
+import { JumpBar } from '@/components/bookings/v2/JumpBar'
+import { getScenarios } from '@/lib/pnl-scenarios'
 
 export const metadata = { title: 'Profit & Loss' }
 export const dynamic = 'force-dynamic'
 
+const JUMPS = [
+  { id: 'pnl-summary', label: 'Summary' },
+  { id: 'pnl-charts', label: 'Charts' },
+  { id: 'pnl-months', label: 'Monthly history' },
+  { id: 'pnl-whatif', label: 'What if' },
+  { id: 'pnl-overall', label: 'Overall forecast' },
+  { id: 'pnl-team', label: 'Team needed' },
+  { id: 'pnl-pay', label: 'Pay per person' },
+  { id: 'pnl-fixed', label: 'Fixed costs' },
+  { id: 'pnl-gateway', label: 'Gateway fees' },
+  { id: 'pnl-table', label: 'Forecast P&L' },
+  { id: 'pnl-save', label: 'Save' },
+]
+
 export default async function PnlPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams
   // Admin check, period floor and page data all load in one parallel round.
-  const [, [period, [data, months]]] = await Promise.all([
+  const [, scenarios, [period, [data, months]]] = await Promise.all([
     requireCeo(),
+    getScenarios(),
     loadPeriod(sp, getFirstPnlMonth(), (p) => Promise.all([getPnl(p), getPnlMonthly(Number(p.anchor.slice(0, 4)))])),
   ])
   const year = Number(period.anchor.slice(0, 4))
@@ -51,37 +68,32 @@ export default async function PnlPage({ searchParams }: { searchParams: Promise<
         }
       />
 
-      {/* The client's order (v515): headline tiles, the plain statement, per-inspection
-          figures; charts and the forecast folded away; then the monthly history. */}
-      <PnlHero data={data} />
+      <JumpBar items={JUMPS} />
 
-      <ProfitStatement data={data} period={period} closes={closes} />
+      <div id="pnl-summary" className="scroll-mt-32 space-y-5 sm:space-y-6">
+        <PnlHero data={data} />
+        <ProfitStatement data={data} period={period} closes={closes} />
+        <PerInspection data={data} />
+      </div>
 
-      <PerInspection data={data} />
-
-      <div className="space-y-3">
-        <Fold title="Charts" sub="From revenue to profit · revenue mix by source or package">
-          <div className="grid gap-4 xl:grid-cols-[7fr_5fr] xl:gap-5">
+      <div id="pnl-charts" className="scroll-mt-32">
+        <Section title="Charts" sub="From revenue to profit · revenue mix by source or package">
+          <div className="grid gap-6 xl:grid-cols-[7fr_5fr] xl:gap-8">
             <Waterfall lines={data.lines} period={period} />
             <RevenueMix sources={data.sources} packages={data.mix} total={data.lines.revenue} pricedJobs={data.pricedJobs} periodLabel={period.label} />
           </div>
-        </Fold>
-
-        <Fold title="Forecast / scenario" sub={`What if… a monthly forecast from ${data.base.label}`}>
-          <WhatIf
-            key={data.base.label}
-            seed={data.base.seed}
-            baseLabel={data.base.label}
-            baseShort={data.base.short}
-            isCurrentMonth={data.base.isCurrentMonth}
-            isPeriod={period.kind === 'month' && period.label === data.base.label}
-            actualNet={data.base.lines.netProfit}
-            fuelTracked={data.base.lines.fuel !== null}
-          />
-        </Fold>
+        </Section>
       </div>
 
-      <MonthByMonth months={months} year={year} highlight={highlight} allTime={period.kind === 'all'} currentYear={currentYear} />
+      <div id="pnl-months" className="scroll-mt-32">
+        <MonthByMonth months={months} year={year} highlight={highlight} allTime={period.kind === 'all'} currentYear={currentYear} />
+      </div>
+
+      <div id="pnl-whatif" className="scroll-mt-32">
+        <Section title="What if" sub={`Change anything and see the profit · starts from ${data.base.label}`}>
+          <ForecastSuite key={data.base.label} base={data.base} scenarios={scenarios} />
+        </Section>
+      </div>
     </div>
   )
 }

@@ -1,12 +1,14 @@
 import { createClient } from '@/lib/supabase/server'
 import { assertRead, fetchAll } from '@/lib/supabase/fetch-all'
 import { IS_DEMO } from '@/lib/env'
-import { chartBuckets, countCarsInspected, getHomeOverview, parsePeriod, type HomeOverview, type Period } from '@/lib/overview'
-import { getMarketingOverview, getSpend } from '@/lib/marketing'
-import { dubaiToday, getOperatingCostTotals, getOperatingCostsByMonth, type OperatingCostTotals } from '@/lib/operating-costs'
+import { chartBuckets, getHomeOverview, parsePeriod, type HomeOverview, type Period } from '@/lib/overview'
+import { cardPaidOf, getMarketingOverview, getSpend } from '@/lib/marketing'
+import { cardFeeOf, type AdChannel } from '@/lib/marketing-types'
+import { dubaiToday, getFixedCostLines, getOperatingCostTotals, getOperatingCostsByMonth, type FixedCostLine, type OperatingCostTotals } from '@/lib/operating-costs'
 import { B2B_ACCOUNTS, B2B_IDS, getAlphaOverview, getB2BJobs, getCustomerInvoiceLines, isB2B } from '@/lib/alpha'
 import { getCashData, sumAmount } from '@/lib/cash'
-import { getPayrollForecastBasis, getPayrollPartsByMonth, payrollPartsIn, type PayParts } from '@/lib/payroll'
+import { getPayrollForecastBasis, getPayrollPartsByMonth, payrollPartsIn, type ForecastPerson, type PayParts } from '@/lib/payroll'
+import { jobSourceOf, type JobSource } from '@/lib/jobs-types'
 import { CATEGORIES, type CostCategory } from '@/components/operating-costs/categories'
 
 /**
@@ -31,7 +33,12 @@ import { CATEGORIES, type CostCategory } from '@/components/operating-costs/cate
  *  Other reports without a booking carry no price yet, so they add no revenue.
  *
  * Revenue is also grouped by where the customer came from (v329): Google,
- * TikTok, Meta, Other (referral, direct, other, not recorded) and Alpha.
+ * TikTok, Meta, Referral, Other (direct, other, not recorded) and each B2B
+ * account.
+ *
+ * Payment gateway fees (Dec 2026): 2.9% + AED 1 on the part of a job paid by
+ * card (lib/marketing.ts cardPaidOf). A line of its own, never inside the cost
+ * of an inspection. B2B pays by bank transfer: no fee.
  *
  * Costs: marketing (ad spend + agency / content fees, lib/marketing.ts) +
  * operating costs (lib/operating-costs.ts; its fuel line is the route-based
@@ -60,13 +67,14 @@ export const MIX_LABELS: Record<MixKey, string> = {
   other: 'Other',
 }
 
-/** Revenue by where the customer came from (client v329), plus Cash & Cars beside Alpha. */
-export type SourceKey = 'google' | 'tiktok' | 'meta' | 'other' | 'alpha' | 'cashandcars'
+/** Revenue by where the customer came from; Alpha and Cash & Cars are B2B. */
+export type SourceKey = JobSource
 
 export const SOURCE_LABELS: Record<SourceKey, string> = {
   google: 'Google',
   tiktok: 'TikTok',
   meta: 'Meta',
+  referral: 'Referral',
   other: 'Other',
   alpha: 'Alpha',
   cashandcars: 'Cash & Cars',
@@ -105,6 +113,8 @@ export interface PnlLines {
   payroll: number | null
   /** The payroll line, part by part (base, commission, bonus / deductions). */
   payrollParts: PayParts | null
+  /** What the payment gateway kept of the card payments. */
+  paymentFees: number
   /** null until route km are recorded. */
   fuel: number | null
   vehicleTools: number
@@ -120,20 +130,45 @@ export interface PnlLines {
   margin: number | null
 }
 
-export interface ForecastSeed {
-  /** Paid jobs in the base month (the client's AOV basis), else cars inspected. */
-  inspections: number
-  /** Revenue ÷ those inspections; null without any. */
+/** A source without ad spend (Referral, Other, B2B) in the base month. */
+export interface SourceSeed {
+  key: 'b2b' | 'referral' | 'other'
+  label: string
+  cars: number
+  /** Average price; null without a car. */
   aov: number | null
-  marketing: number
-  /** null while fuel isn't tracked. */
-  fuelPerInspection: number | null
-  /** Vehicle + tools + overhead. */
-  otherOperating: number
-  /** The base month's payroll; null when it has none. */
-  payroll: number | null
-  /** v325: forecast payroll = fixed salaries + inspections × average commission. Null before pay settings exist. */
-  payrollBasis: { fixed: number; avgCommission: number } | null
+  /** Fuel + commission per car. */
+  costPerCar: number
+}
+
+/** An ad channel's base month, as Marketing counts it: new customers only. Gateway fees are left out of the cost. */
+export interface ChannelBase {
+  adSpend: number
+  agencyFee: number
+  otherCosts: number
+  inquiries: number
+  customers: number
+  cars: number
+  revenue: number
+  inspectionCost: number
+}
+
+/** Everything the "What if" forecast starts from: the base month's real figures. */
+export interface ForecastBase {
+  /** null when Marketing's figures couldn't be read. */
+  channels: Record<AdChannel, ChannelBase> | null
+  sources: SourceSeed[]
+  b2bClients: { key: string; label: string; cars: number; aov: number }[]
+  /** Fuel, commission, Salik and parking. */
+  inspectionCost: number
+  /** Base salaries, bonuses and deductions. */
+  salaries: number
+  jobs: number
+  /** Jobs and revenue that can be paid by card (everything but B2B). */
+  cardable: { jobs: number; revenue: number }
+  people: ForecastPerson[]
+  avgCommission: number
+  fixedLines: FixedCostLine[]
 }
 
 export interface Pnl {
@@ -180,7 +215,7 @@ export interface Pnl {
     short: string
     isCurrentMonth: boolean
     lines: PnlLines
-    seed: ForecastSeed
+    forecast: ForecastBase
   }
 }
 
@@ -230,6 +265,8 @@ interface RevenueJob {
   amount: number
   pkg: MixKey
   source: SourceKey
+  /** The gateway's fee on its card payment. */
+  fee: number
 }
 
 interface BookingRow {
@@ -248,6 +285,7 @@ interface BookingRow {
   /** Migration 033: a deposit job's deposit (AED) and when its balance was paid. */
   deposit_aed?: number | null
   balance_paid_at?: string | null
+  balance_method?: string | null
   /** When the payment (a deposit job: its deposit) came in. */
   paid_at?: string | null
 }
@@ -269,6 +307,7 @@ async function readBookings(): Promise<BookingRow[]> {
       cash_collected_at: b.cash_collected_at ?? null,
       deposit_aed: b.deposit_aed ?? null,
       balance_paid_at: b.balance_paid_at ?? null,
+      balance_method: b.balance_method ?? null,
       paid_at: b.paid_at ?? null,
     }))
   }
@@ -282,7 +321,7 @@ async function readBookings(): Promise<BookingRow[]> {
           error: { message: string } | null
         }>,
     )
-  const withDeposits = await read(`${base}, payment_method, customer_source, cash_collected_at, deposit_aed, balance_paid_at`)
+  const withDeposits = await read(`${base}, payment_method, customer_source, cash_collected_at, deposit_aed, balance_paid_at, balance_method`)
   if (!withDeposits.error) return withDeposits.data
   // Migration 033 not applied yet: no deposit columns.
   assertRead('Bookings', withDeposits.error)
@@ -330,11 +369,7 @@ function bookingAmount(b: BookingRow): number {
 // B2B bookings never reach these two (bookingCounts skips them — their B2B job counts). An invoice-billed
 // customer booking is the customer's: by its own source and package, not "Alpha" as before Cash & Cars
 // and single customer invoices.
-function bookingSource(b: BookingRow): SourceKey {
-  if (isB2B(b.customer_source)) return b.customer_source
-  if (b.customer_source === 'google' || b.customer_source === 'tiktok' || b.customer_source === 'meta') return b.customer_source
-  return 'other'
-}
+const bookingSource = (b: BookingRow): SourceKey => jobSourceOf(b.customer_source)
 
 function bookingPackage(b: BookingRow): MixKey {
   if (isB2B(b.customer_source)) return b.customer_source
@@ -396,20 +431,21 @@ async function readRevenue(today: string): Promise<{ jobs: RevenueJob[]; receipt
   const jobs: RevenueJob[] = []
   for (const b of bookings) {
     if (!bookingCounts(b, today, alphaReports)) continue
-    jobs.push({ date: b.inspection_date, amount: bookingAmount(b), pkg: bookingPackage(b), source: bookingSource(b) })
+    const amount = bookingAmount(b)
+    jobs.push({ date: b.inspection_date, amount, pkg: bookingPackage(b), source: bookingSource(b), fee: round2(cardFeeOf(cardPaidOf(b as Parameters<typeof cardPaidOf>[0], amount))) })
   }
   for (const j of alphaJobs) {
     if (j.date > today) continue
     const fallback = B2B_ACCOUNTS[j.account].rate
     const rate = j.invoiceId ? (rateOf.get(j.invoiceId) ?? fallback) : fallback
-    jobs.push({ date: j.date, amount: rate, pkg: j.account, source: j.account })
+    jobs.push({ date: j.date, amount: rate, pkg: j.account, source: j.account, fee: 0 })
   }
   // A customer invoice prices a report that has no booking; one with a booking is counted above.
   const booked = new Set(bookings.filter((b) => b.report_id && b.booking_status !== 'cancelled').map((b) => b.report_id!))
   for (const l of invoiced) {
     if (booked.has(l.reportId) || alphaReports.has(l.reportId) || !l.date || l.date > today) continue
     const pkg: MixKey = l.packageType === 'premium' || l.packageType === 'comprehensive' ? 'premium' : l.packageType === 'standard' ? 'standard' : 'other'
-    jobs.push({ date: l.date, amount: l.amount, pkg, source: 'other' })
+    jobs.push({ date: l.date, amount: l.amount, pkg, source: 'other', fee: 0 })
   }
 
   const invoicePaidAt = new Map(invoiced.map((l) => [l.reportId, l.paidAt]))
@@ -426,12 +462,12 @@ async function readRevenue(today: string): Promise<{ jobs: RevenueJob[]; receipt
 
 // ── Lines ────────────────────────────────────────────────────────────────────
 
-function toLines(revenue: number, spend: SpendSplit, op: OperatingCostTotals, pay: PayParts | null): PnlLines {
+function toLines({ revenue, fees }: { revenue: number; fees: number }, spend: SpendSplit, op: OperatingCostTotals, pay: PayParts | null): PnlLines {
   const vehicleTools = round2(op.vehicle + op.tools)
   const operating = round2(op.total)
   const marketing = round2(spend.ads + spend.agency)
   const payroll = pay ? pay.total : null
-  const totalCosts = round2(marketing + operating + (payroll ?? 0))
+  const totalCosts = round2(marketing + operating + fees + (payroll ?? 0))
   const netProfit = round2(revenue - totalCosts)
   const marketingParts = Object.fromEntries(MARKETING_PARTS.map(({ key }) => [key, round2(spend.parts[key])])) as Record<MarketingPart, number>
   return {
@@ -442,6 +478,7 @@ function toLines(revenue: number, spend: SpendSplit, op: OperatingCostTotals, pa
     marketingParts,
     payroll,
     payrollParts: pay,
+    paymentFees: fees,
     fuel: op.fuel,
     vehicleTools,
     overhead: round2(op.other),
@@ -452,8 +489,10 @@ function toLines(revenue: number, spend: SpendSplit, op: OperatingCostTotals, pa
   }
 }
 
-const sumJobs = (jobs: RevenueJob[], start: string | null, end: string) =>
-  jobs.filter((j) => inRange(j.date, start, end)).reduce((a, j) => a + j.amount, 0)
+const sumJobs = (jobs: RevenueJob[], start: string | null, end: string) => {
+  const own = jobs.filter((j) => inRange(j.date, start, end))
+  return { revenue: own.reduce((a, j) => a + j.amount, 0), fees: round2(own.reduce((a, j) => a + j.fee, 0)) }
+}
 interface SpendSplit {
   ads: number
   agency: number
@@ -513,21 +552,50 @@ function operatingPartsOf(lines: PnlLines, op: OperatingCostTotals, cats: Record
   return [fuel, { key: 'vehicleTools', label: 'Vehicle / tools', amount: lines.vehicleTools }, { key: 'overhead', label: 'Overhead', amount: lines.overhead }]
 }
 
-/** The client's what-if defaults when the base month has no data (Reference.html ~16787). */
-const SEED_FALLBACK = { inspections: 60, aov: 325, fuelPerInspection: 32, otherOperating: 600 }
-
-function seedFrom(lines: PnlLines, cars: number, paidJobs: number, payrollBasis: ForecastSeed['payrollBasis']): ForecastSeed {
-  const other = round2(lines.vehicleTools + lines.overhead)
-  // One denominator throughout, so "Reset" reproduces the base month: revenue = inspections × AOV.
-  const n = paidJobs > 0 ? paidJobs : cars
+/** `jobs`: the base month's. */
+function forecastFrom(
+  lines: PnlLines,
+  op: OperatingCostTotals,
+  jobs: RevenueJob[],
+  channels: Awaited<ReturnType<typeof getMarketingOverview>>['channels'] | null,
+  pay: Awaited<ReturnType<typeof getPayrollForecastBasis>>,
+  fixedLines: FixedCostLine[],
+): ForecastBase {
+  const avgCommission = pay?.avgCommission ?? 0
+  const costPerCar = round2((lines.fuel !== null && jobs.length ? lines.fuel / jobs.length : 0) + avgCommission)
+  const totals = (own: RevenueJob[]) => ({ cars: own.length, aov: own.length ? round2(own.reduce((a, j) => a + j.amount, 0) / own.length) : null })
+  const seed = (key: SourceSeed['key'], label: string, keys: SourceKey[]): SourceSeed => ({ key, label, ...totals(jobs.filter((j) => keys.includes(j.source))), costPerCar })
+  const cardable = jobs.filter((j) => !isB2B(j.source))
   return {
-    inspections: n > 0 ? n : SEED_FALLBACK.inspections,
-    aov: n > 0 && lines.revenue > 0 ? round2(lines.revenue / n) : SEED_FALLBACK.aov,
-    marketing: lines.marketing,
-    fuelPerInspection: lines.fuel !== null && n > 0 ? round2(lines.fuel / n) : SEED_FALLBACK.fuelPerInspection,
-    otherOperating: other > 0 ? other : SEED_FALLBACK.otherOperating,
-    payroll: lines.payroll,
-    payrollBasis,
+    channels:
+      channels &&
+      (Object.fromEntries(
+        Object.entries(channels).map(([k, m]): [string, ChannelBase] => [
+          k,
+          {
+            adSpend: m.adSpend,
+            agencyFee: m.agencyFee,
+            otherCosts: m.otherCosts,
+            inquiries: m.inquiries,
+            customers: m.customers,
+            cars: m.cars,
+            revenue: m.revenue,
+            inspectionCost: m.fuel + m.commission + m.salik,
+          },
+        ]),
+      ) as Record<AdChannel, ChannelBase>),
+    sources: [seed('b2b', 'B2B', B2B_IDS), seed('referral', 'Referral', ['referral']), seed('other', 'Other', ['other'])],
+    b2bClients: B2B_IDS.flatMap((key) => {
+      const t = totals(jobs.filter((j) => j.source === key))
+      return t.cars ? [{ key, label: SOURCE_LABELS[key], cars: t.cars, aov: t.aov ?? 0 }] : []
+    }),
+    inspectionCost: round2((lines.fuel ?? 0) + (lines.payrollParts?.commission ?? 0) + (op.byCategory?.salik ?? 0) + (op.byCategory?.parking ?? 0)),
+    salaries: round2((lines.payrollParts?.base ?? 0) + (lines.payrollParts?.adjustments ?? 0)),
+    jobs: jobs.length,
+    cardable: { jobs: cardable.length, revenue: round2(cardable.reduce((a, j) => a + j.amount, 0)) },
+    people: pay?.people ?? [],
+    avgCommission,
+    fixedLines,
   }
 }
 
@@ -548,20 +616,22 @@ export async function getPnl(period: Period): Promise<Pnl> {
   const spendFrom = earliest([period.start, period.previous?.start ?? period.start, baseStart])
   const spendTo = [period.end, baseEnd].sort().reverse()[0]
 
-  const [jobs, spend, op, opPrev, opBase, home, baseCars, cash, mkt, pay, payBasis] = await Promise.all([
+  const cost = (d: { start: string | null; end: string }) => safe(getMarketingOverview({ ...d, previous: null, year }), null)
+  const [jobs, spend, op, opPrev, opBase, home, cash, mkt, mktBase, pay, payBasis, fixedLines] = await Promise.all([
     readRevenueJobs(today),
     getSpend(spendFrom, spendTo),
     getOperatingCostTotals(period.start, period.end),
     period.previous ? getOperatingCostTotals(period.previous.start, period.previous.end) : Promise.resolve(null),
     baseIsPeriod ? Promise.resolve(null) : getOperatingCostTotals(baseStart, baseEnd),
     getHomeOverview(period),
-    baseIsPeriod ? Promise.resolve(null) : countCarsInspected(baseStart, baseEnd),
     // Side figures only: if they fail, the P&L still renders with "–" for them.
     safe(getCashData().then((d) => sumAmount(d.toCollect)), null),
-    safe(getMarketingOverview({ start: period.start, end: period.end, previous: null, year }).then((o) => o.all.cac), null),
+    cost(period),
+    baseIsPeriod ? Promise.resolve(null) : cost({ start: baseStart, end: baseEnd }),
     getPayrollPartsByMonth(spendFrom?.slice(0, 7) ?? null, addYm(spendTo.slice(0, 7), -1)),
     // The forecast looks ahead, so it uses today's pay settings.
     safe(getPayrollForecastBasis(curMonth), null),
+    safe(getFixedCostLines(baseStart, baseEnd), []),
   ])
 
   const periodJobs = jobs.filter((j) => inRange(j.date, period.start, period.end))
@@ -596,7 +666,6 @@ export async function getPnl(period: Period): Promise<Pnl> {
   const baseLines = baseIsPeriod
     ? lines
     : toLines(sumJobs(jobs, baseStart, baseEnd), sumSpend(spend, baseStart, baseEnd), opBase ?? EMPTY_OP, payrollPartsIn(pay, baseStart, baseEnd))
-  const baseCarCount = baseIsPeriod ? cars : (baseCars ?? 0)
   const baseYm = baseStart.slice(0, 7)
 
   return {
@@ -622,13 +691,20 @@ export async function getPnl(period: Period): Promise<Pnl> {
     revenueMissing: periodJobs.length === 0,
     operatingParts: operatingPartsOf(lines, op, categoryTotals(op)),
     cashToCollect: cash,
-    blendedCac: mkt,
+    blendedCac: mkt?.all.cac ?? null,
     base: {
       label: monthLabel(baseYm),
       short: MONTHS[Number(baseYm.slice(5, 7)) - 1],
       isCurrentMonth: baseYm === curMonth,
       lines: baseLines,
-      seed: seedFrom(baseLines, baseCarCount, jobs.filter((j) => inRange(j.date, baseStart, baseEnd)).length, payBasis),
+      forecast: forecastFrom(
+        baseLines,
+        baseIsPeriod ? op : (opBase ?? EMPTY_OP),
+        jobs.filter((j) => inRange(j.date, baseStart, baseEnd)),
+        (baseIsPeriod ? mkt : mktBase)?.channels ?? null,
+        payBasis,
+        fixedLines,
+      ),
     },
   }
 }
@@ -728,7 +804,7 @@ export async function getHomeMoney(period: Period) {
     if (b.future) return { key: b.key, revenue: null, netProfit: null }
     if (days) {
       if (!hasMoney(current)) return { key: b.key, revenue: null, netProfit: null }
-      const revenue = round2(sumJobs(jobs, b.start, b.end))
+      const revenue = round2(sumJobs(jobs, b.start, b.end).revenue)
       return { key: b.key, revenue, netProfit: round2(revenue - costPerDay) }
     }
     const l = linesFor(b.start, b.end, opBetween(b.start, b.end))
@@ -784,7 +860,8 @@ export function withHomeMoney(home: HomeOverview, money: Awaited<ReturnType<type
       averagePrice: per(cur?.revenue),
       marketing: per(cur?.marketing),
       payroll: per(cur?.payroll),
-      running: per(cur?.operating),
+      // Payment gateway fees are a running cost here.
+      running: per(cur && cur.operating + cur.paymentFees),
       profit: per(cur?.netProfit),
     },
   }

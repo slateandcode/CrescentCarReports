@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { Card } from './ui'
 
@@ -123,6 +123,7 @@ export function WhatIf({
   headerExtra?: React.ReactNode
   resetLabel?: string
 }) {
+  const uid = useId()
   const actual = actualOf(base)
   const rounded = () => Object.fromEntries(Object.entries(actual).map(([k, v]) => [k, v === null ? null : two(v)])) as WhatIfValues
   const [v, setV] = useState<WhatIfValues>(() => ({ ...rounded(), ...(presetAov !== undefined ? { aov: presetAov } : {}), ...values }))
@@ -207,7 +208,7 @@ export function WhatIf({
       <div key={f.key} className="px-3 py-2.5 sm:px-4 sm:py-3.5">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <label htmlFor={`wi-${f.key}`} className="flex items-center gap-1.5 text-[14px] font-semibold leading-snug text-text-primary">
+            <label htmlFor={`${uid}-${f.key}`} className="flex items-center gap-1.5 text-[14px] font-semibold leading-snug text-text-primary">
               {f.label}
             </label>
             <p className="hidden text-[11.5px] leading-snug text-text-secondary sm:block">{f.key === 'cost' && costNote ? costNote : f.note}</p>
@@ -215,7 +216,7 @@ export function WhatIf({
           <div className="flex h-10 shrink-0 items-center rounded-xl border border-border bg-card pl-3 pr-3 focus-within:border-text-secondary sm:h-11">
             {f.unit === 'AED' && <span className="mr-1.5 text-[12px] font-medium text-text-secondary">AED</span>}
             <input
-              id={`wi-${f.key}`}
+              id={`${uid}-${f.key}`}
               type="number"
               inputMode="decimal"
               min={0}
@@ -233,7 +234,7 @@ export function WhatIf({
         <div className="relative mt-0 sm:mt-1">
           <input
             type="range"
-            aria-label={`${f.label} slider`}
+            aria-label={`${title === 'What if' ? '' : `${label} `}${f.label} slider`}
             className="wi-range"
             min={0}
             max={max}
@@ -242,11 +243,11 @@ export function WhatIf({
             style={{ '--p': at(now) } as React.CSSProperties}
             onChange={(e) => set(f.key, Number(e.target.value))}
           />
-          {was !== null && <span aria-hidden title="Actual" className="pointer-events-none absolute top-[7px] h-4 w-[3px] -translate-x-1/2 rounded bg-text-secondary/70" style={{ left: at(was) }} />}
+          {was !== null && <span aria-hidden title="Actual" className="pointer-events-none absolute top-[7px] h-4 w-[3px] -translate-x-1/2 rounded bg-text-secondary opacity-70" style={{ left: at(was) }} />}
         </div>
         <div className="flex items-center justify-between gap-2 text-[11.5px] text-text-secondary">
           <span className="flex items-center gap-1.5">
-            <span aria-hidden className="inline-block h-3 w-[3px] rounded bg-text-secondary/70" />
+            <span aria-hidden className="inline-block h-3 w-[3px] rounded bg-text-secondary opacity-70" />
             Actual {inUnit(f.unit, was === null ? null : two(was))}
           </span>
           {isMoved && (

@@ -98,6 +98,10 @@ export const SOCIAL: Source[] = ['tiktok', 'meta']
  * statement (lib/marketing-costs.ts).
  */
 export const CARD_FEE_RATE = 0.029
+/** …plus this much, AED, on every card payment (client update, Dec 2026). */
+export const CARD_FEE_FIXED = 1
+/** What the payment gateway keeps of a job's card money; nothing on a job not paid by card. */
+export const cardFeeOf = (cardPaid: number) => (cardPaid > 0 ? cardPaid * CARD_FEE_RATE + CARD_FEE_FIXED : 0)
 
 export const ATTRIBUTION_LABEL: Record<AdAttribution, string> = { paid: 'Paid ad', organic: 'Organic', unsure: 'Not sure' }
 export const CONTACT_LABEL: Record<ContactMethod, string> = {
