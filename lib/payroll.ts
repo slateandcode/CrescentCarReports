@@ -656,7 +656,7 @@ function ledgerOf(cars: PayCar[], days: FuelDay[]): PayDay[] {
 }
 
 /** Everything needed for months from…to (YYYY-MM, inclusive). */
-async function loadContext(c: Db | null, from: string, to: string, opts: { settings?: PaySettingRow[]; service?: boolean; inspectorId?: string } = {}): Promise<Context> {
+async function loadContext(c: Db | null, from: string, to: string, opts: { settings?: PaySettingRow[]; service?: boolean; inspectorId?: string; travel?: boolean } = {}): Promise<Context> {
   // A car can span a month boundary (reports up to 2 days apart are one job),
   // so read a few days either side and let the grouping decide the month.
   const start = shiftDay(`${from}-01`, -3)
@@ -669,7 +669,7 @@ async function loadContext(c: Db | null, from: string, to: string, opts: { setti
     readFuel(c, from, to),
     readReports(c, start, end),
     readCars(c),
-    readTravelLegs({ from: `${from}-01`, to: shiftDay(`${addYm(to, 1)}-01`, -1), inspectorId: opts.inspectorId, service: opts.service }),
+    opts.travel === false ? Promise.resolve([]) : readTravelLegs({ from: `${from}-01`, to: shiftDay(`${addYm(to, 1)}-01`, -1), inspectorId: opts.inspectorId, service: opts.service }),
     readFuelPrices(c),
   ])
   return { people, settings, adjustments, payments, fuel, reports, cars, prices, legs }
@@ -954,6 +954,83 @@ export async function getPayrollForecastBasis(ym: string): Promise<{ fixed: numb
     if (s && s.pay_role !== 'trainee') rates.push(s.commission_rate_aed)
   }
   return { fixed: round2(fixed), avgCommission: rates.length ? round2(rates.reduce((a, b) => a + b, 0) / rates.length) : 0 }
+}
+
+/** One inspected car as Payroll counts it: who led it, and what that person earned for it. */
+export interface LedCar {
+  /** The lead's report. */
+  reportId: string
+  /** Every report on the car (a trainee's, a second inspector's). */
+  reportIds: string[]
+  /** YYYY-MM-DD, the lead's inspection day. */
+  date: string
+  /** The primary inspector, else the trainee who did it alone; null when nobody is on the report. */
+  inspectorId: string | null
+  /** The commission on this car: a paid month's cars add up to the commission that was paid. */
+  commission: number
+  /** Others who also filed on it. */
+  riderIds: string[]
+  pkg: PackageLabel
+  brand: string | null
+  car: string
+  customer: string | null
+  area: string | null
+  completedAt: string | null
+}
+
+/**
+ * Every inspected car of the months from…to (YYYY-MM, inclusive) with the
+ * commission Payroll pays for it, plus the days driven (lib/fuel.ts) — what the
+ * Jobs page and Operating costs split per car, so neither works out its own.
+ *
+ * Pay settings are the CEO's only, so this reads with the service role: call it
+ * from admin pages, and never send a commission to the manager's screen on a
+ * single car. No salary leaves here. `travel: false` skips the routes.
+ */
+export async function getLedCars(from: string, to: string, opts: { travel?: boolean } = {}) {
+  const c = IS_DEMO ? null : await db(true)
+  const ctx = await loadContext(c, from, to, { service: !IS_DEMO, travel: opts.travel })
+  const jobs = jobsOf(ctx)
+  const fuel = opts.travel === false ? new Map<string, FuelDay[]>() : fuelIndex(ctx, jobs)
+  const earned = new Map<string, number>()
+  for (const m of monthsBetween(from, to)) {
+    const { lines, cars } = monthLines(ctx, jobs, new Map(), m)
+    for (const l of lines) {
+      const led = (cars.get(l.id) ?? []).filter((x) => x.commission !== null)
+      for (const x of led) earned.set(x.reportId, l.commission / led.length)
+    }
+  }
+  const carOf = new Map(ctx.cars.map((x) => [x.inspector_id, x]))
+  const cars: LedCar[] = jobs
+    .filter((j) => j.ym >= from && j.ym <= to)
+    .map((j) => {
+      const r = j.driver ?? j.reports[0]
+      return {
+        reportId: r.id,
+        reportIds: j.reports.map((x) => x.id),
+        date: r.inspection_date,
+        inspectorId: r.inspector_id,
+        commission: j.primary ? (earned.get(j.primary.id) ?? 0) : 0,
+        riderIds: [...new Set(j.reports.map((x) => x.inspector_id).filter((x): x is string => !!x && x !== r.inspector_id))],
+        pkg: pkgOf(r),
+        brand: r.report_brand,
+        car: vehicle(r),
+        customer: r.customer_name,
+        area: r.inspection_location,
+        completedAt: r.completed_at ?? null,
+      }
+    })
+  return {
+    cars,
+    days: [...fuel.values()].flat(),
+    names: new Map(ctx.people.map((p) => [p.id, p.full_name])),
+    /** Commission one more car would earn `id` in month `ym` (an upcoming job's estimate). */
+    rateOf: (id: string, ym: string) => {
+      const s = settingFor(ctx.settings, id, ym)
+      return !s || s.pay_role === 'trainee' ? 0 : s.commission_rate_aed
+    },
+    perKmOf: (id: string | null, ym: string) => fuelRate(id ? carOf.get(id) : null, { ym, prices: ctx.prices }).perKm,
+  }
 }
 
 /** Payroll total per month (gross pay) — see getPayrollPartsByMonth. */

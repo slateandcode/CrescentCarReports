@@ -1,18 +1,19 @@
 import type { Access } from './auth'
 
 /**
- * Business menu (admin console), in the client's order (Marketing, Operating
- * costs, Payroll, P&L, Cash control, Alpha). Shared by the desktop
- * nav and the /business hub. Payroll and P&L are the CEO's only (v456 roles);
- * the manager sees the rest.
+ * Business menu, in the client's order (Dec 2026): the first five follow the
+ * money from what came in to what was left, the last two grow the business. One
+ * shared list for the desktop menu and the /business hub. Jobs, Payroll and P&L
+ * are the CEO's only; the manager sees the rest, in the same order.
  */
 export const BUSINESS_PAGES = [
-  // Opens on Inquiries (its first tab); `section` keeps the menu lit on every Marketing tab.
-  { href: '/marketing/inquiries', section: '/marketing', label: 'Marketing', sub: 'Inquiries, ad spend, channels', ceoOnly: false },
+  { href: '/jobs', label: 'Jobs', sub: 'Every job and what it earned', ceoOnly: true },
   { href: '/operating-costs', label: 'Operating costs', sub: 'Fuel, vehicle, tools, other', ceoOnly: false },
   { href: '/payroll', label: 'Payroll', sub: 'Salaries & commission', ceoOnly: true },
-  { href: '/pnl', label: 'P&L', sub: 'What Crescent actually made', ceoOnly: true },
   { href: '/cash', label: 'Cash control', sub: 'Cash each person should have', ceoOnly: false },
+  { href: '/pnl', label: 'P&L', sub: 'What Crescent actually made', ceoOnly: true },
+  // Opens on Inquiries (its first tab); `section` keeps the menu lit on every Marketing tab.
+  { href: '/marketing/inquiries', section: '/marketing', label: 'Marketing', sub: 'Inquiries, ad spend, channels', ceoOnly: false },
   { href: '/alpha', label: 'B2B accounts', sub: 'Alpha and Cash & Cars batches, invoices', ceoOnly: false },
 ] as const
 

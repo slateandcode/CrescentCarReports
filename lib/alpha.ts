@@ -277,6 +277,11 @@ export async function getB2BJobs(): Promise<AlphaJob[]> {
   )
 }
 
+/** What each invoiced report was billed at, AED, by report id (batch and customer invoices). */
+export async function getInvoicedAmounts(): Promise<Map<string, number>> {
+  return new Map((await readItems()).map((i) => [i.report_id, i.amount_aed]))
+}
+
 /** Next free INV-YYYY-NNN for the year of `today`. */
 export function nextInvoiceNumber(invoices: Pick<AlphaInvoiceRow, 'invoice_number'>[], today: string): string {
   const year = today.slice(0, 4)

@@ -20,7 +20,7 @@ const ITEMS: Record<Access, NavItem[]> = {
   ceo: [
     HOME,
     // A hub: Marketing, Operating costs, Payroll, P&L, Cash, B2B accounts.
-    { href: '/business', label: 'Business', icon: Briefcase, match: ['/marketing', '/operating-costs', '/payroll', '/cash', '/alpha', '/pnl'] },
+    { href: '/business', label: 'Business', icon: Briefcase, match: ['/jobs', '/marketing', '/operating-costs', '/payroll', '/cash', '/alpha', '/pnl'] },
     BOOKINGS,
     REPORTS,
     SETTINGS,
