@@ -10,8 +10,10 @@ import { PeriodControl } from '@/components/home/PeriodControl'
 import { ChannelTrends } from '@/components/marketing/ChannelTrends'
 import { BG } from '@/components/home/charts'
 import { Card, MarketingHeader, Stat, StatGroup, aed, num, pct, profitTone, times } from '@/components/marketing/ui'
+import { JumpBar } from '@/components/bookings/v2/JumpBar'
 import { DailyGraphs } from '@/components/marketing/DailyGraphs'
 import { HalvesTable } from '@/components/marketing/HalvesTable'
+import { MissingStrip, pdfBlock, waitingFor } from '@/components/marketing/MissingSpend'
 import { MonthTabs } from '@/components/marketing/MonthTabs'
 import { MonthReportCard, PeriodReportCard } from '@/components/marketing/ReportCards'
 import { cn } from '@/lib/utils'
@@ -21,8 +23,8 @@ export const dynamic = 'force-dynamic'
 
 /**
  * Marketing "Overall summary": one card per ad channel with every number side by side,
- * the blended performance of all channels with its daily graphs, the month-by-month
- * channel trends, the two halves next to each other and the PDF report. A month is read
+ * the blended performance of all channels with its daily graphs, the two halves next to
+ * each other, the month-by-month channel trends and the PDF report. A month is read
  * in halves, as on the channel pages. CEO only.
  */
 export default async function MarketingOverviewPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
@@ -31,7 +33,7 @@ export default async function MarketingOverviewPage({ searchParams }: { searchPa
   const today = dubaiToday()
   const [[period, data], todays] = await Promise.all([
     loadPeriod(sp, getFirstMarketingMonth(), (p) =>
-      getMarketingOverview({ start: p.start, end: p.end, previous: p.previous, year: Number(p.anchor.slice(0, 4)) }, { jobs: p.kind === 'month', month: p.kind === 'month' }),
+      getMarketingOverview({ start: p.start, end: p.end, previous: p.previous, year: Number(p.anchor.slice(0, 4)) }, { jobs: p.kind === 'month', month: p.kind === 'month', lifetime: true }),
     ),
     getInquiriesForDay(today),
   ])
@@ -61,6 +63,7 @@ export default async function MarketingOverviewPage({ searchParams }: { searchPa
   const noFirst = view === 'h2' ? [] : missing('ads_1')
   const noSecond = view === 'mid' ? [] : missing('ads_2')
   const comments = month ? await getReportComments('all', ym, view) : null
+  const ltv = data.lifetime?.all
   const inqDelta = !month && data.previousInquiries ? Math.round(((a.inquiries - data.previousInquiries) / data.previousInquiries) * 100) : null
   const qs = period.kind === 'all' ? '?period=all' : `?period=${period.kind}&m=${period.anchor}`
 
@@ -71,6 +74,18 @@ export default async function MarketingOverviewPage({ searchParams }: { searchPa
         inquiriesToday={todays.length}
         period={period}
         controls={<PeriodControl period={period} basePath={view === 'mid' || !month ? '/marketing' : `/marketing?view=${view}`} />}
+      />
+
+      <JumpBar
+        center
+        items={[
+          { id: 'mk-channels', label: 'Channels' },
+          { id: 'mk-blended', label: 'All channels together' },
+          ...(month ? [{ id: 'mk-daily', label: 'Daily charts' }] : []),
+          ...(month && view === 'end' ? [{ id: 'mk-halves', label: 'First vs second half' }] : []),
+          { id: 'mk-trends', label: 'Month by month' },
+          ...(period.kind !== 'all' ? [{ id: 'mk-report', label: 'Report' }] : []),
+        ]}
       />
 
       {month && (
@@ -96,14 +111,14 @@ export default async function MarketingOverviewPage({ searchParams }: { searchPa
             ([v, list]) =>
               list.length > 0 && (
                 <p key={v}>
-                  Ad spend for {viewShort(ym, v)} is missing for {list.map((c) => c.label).join(', ')}. Profit leaves it out until you enter it on those pages.
+                  Ad spend for {viewShort(ym, v)} is missing for {list.map((c) => c.label).join(', ')}. Enter it on those pages.
                 </p>
               ),
           )}
         </div>
       )}
 
-      <section>
+      <section id="mk-channels" className="scroll-mt-32">
         <h2 className="mb-2 text-[12px] font-semibold uppercase tracking-[0.06em] text-text-secondary">Channel performance · {range}</h2>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 lg:gap-5">
           {AD_CHANNELS.map((c) => (
@@ -113,16 +128,17 @@ export default async function MarketingOverviewPage({ searchParams }: { searchPa
       </section>
 
       {/* Every channel together, each figure with how it's worked out. */}
-      <section className="space-y-5">
+      <section id="mk-blended" className="scroll-mt-32 space-y-5">
         <div>
           <h2 className="text-[15px] font-semibold text-text-primary">Blended marketing performance</h2>
           <p className="mt-0.5 text-[12.5px] text-text-secondary">Google + TikTok + Meta · {range}</p>
         </div>
+        <MissingStrip missing={a.missing} ym={month ? ym : null} who="All channels" overall today={today} />
         <StatGroup title="Financial summary" cols={5}>
           <Stat label="Attributed revenue" value={aed(a.revenue || null)} note="Paid jobs from new customers" />
           <Stat label="Total ad spend" value={aed(a.adSpend || null)} note="Google + TikTok + Meta" />
           <Stat label="Total agency fee" value={aed(a.agencyFee || null)} note={a.otherCosts ? `+ ${aed(a.otherCosts)} creative / other` : 'Google agency, this period'} />
-          <Stat label="Total inspection cost" value={aed(a.cars ? a.inspectionCost : null)} note="Fuel + commission + card processing" />
+          <Stat label="Total inspection cost" value={aed(a.cars ? a.inspectionCost : null)} note="Fuel + commission + card fees + Salik & parking" />
           <Stat label="Contribution profit" value={aed(a.contribution)} tone={profitTone(a.contribution)} note="After marketing and direct job costs" />
         </StatGroup>
         <StatGroup title="Sales funnel" cols={5}>
@@ -131,59 +147,81 @@ export default async function MarketingOverviewPage({ searchParams }: { searchPa
             value={num(a.inquiries)}
             note={inqDelta === null ? 'Google + TikTok + Meta' : `${inqDelta > 0 ? '+' : inqDelta < 0 ? '−' : ''}${Math.abs(inqDelta)}% vs ${period.previousLabel}`}
           />
+          <Stat label="Conversion rate" value={pct(a.conversion)} note="Inquiries → customers" />
           <Stat label="Customers acquired" value={num(a.customers)} />
           <Stat label="Cars inspected" value={num(a.cars)} />
           <Stat label="Avg cars per customer" value={carsPer(a)} note="Cars ÷ customers" />
-          <Stat label="Conversion rate" value={pct(a.conversion)} note="Inquiries → customers" />
+        </StatGroup>
+        <StatGroup title="Per-inspection economics" cols={5}>
+          <Stat label="AOV" value={aed(a.aov)} note="Attributed revenue ÷ cars inspected" />
+          <Stat label="Ad spend / car" value={aed(adPerCar(a))} note="Paid ad spend ÷ cars inspected" />
+          <Stat label="Agency fee / car" value={aed(a.cars && a.agencyFee ? a.agencyFee / a.cars : null)} note="Agency fee ÷ cars inspected" />
+          <Stat label="Avg inspection cost" value={aed(a.jobCostPerCar)} note="Fuel + commission + card fees + Salik & parking" />
+          <Stat label="Contribution profit / car" value={aed(a.contributionPerCar)} tone={profitTone(a.contributionPerCar)} note="Contribution profit ÷ cars inspected" />
+        </StatGroup>
+        <StatGroup title="Customer lifetime value · all time" cols={2}>
+          <Stat label="Revenue LTV" value={aed(ltv?.revenue)} note="AOV × cars per customer" />
+          <Stat label="Contribution profit LTV" value={aed(ltv?.contribution)} tone={profitTone(ltv?.contribution)} note="Contribution profit / car × cars per customer" />
         </StatGroup>
         <StatGroup title="Marketing efficiency" cols={3}>
           <Stat label="CPL" value={aed(a.cpl)} note="Ad spend ÷ inquiries" />
           <Stat label="CAC" value={aed(a.cac)} note="Ad spend ÷ customers acquired" />
           <Stat label="ROAS" value={times(a.roas)} note="Attributed revenue ÷ ad spend" />
         </StatGroup>
-        <StatGroup title="Per-inspection economics" cols={4}>
-          <Stat label="AOV" value={aed(a.aov)} note="Attributed revenue ÷ cars inspected" />
-          <Stat label="Ad spend / car" value={aed(adPerCar(a))} note="Paid ad spend ÷ cars inspected" />
-          <Stat label="Avg inspection cost" value={aed(a.jobCostPerCar)} note="Fuel + commission + card processing" />
-          <Stat label="Contribution profit / car" value={aed(a.contributionPerCar)} tone={profitTone(a.contributionPerCar)} note="Contribution profit ÷ cars inspected" />
-        </StatGroup>
         {month && (
-          <DailyGraphs
-            key={view}
-            from={days.from}
-            to={days.to}
-            today={today}
-            leads={data.leads.filter((l) => inView(l.date)).map((l) => l.date)}
-            jobs={data.jobs.filter((j) => inView(j.date)).map((j) => ({ date: j.date, revenue: j.revenue }))}
-          />
+          <div id="mk-daily" className="scroll-mt-32">
+            <DailyGraphs
+              key={view}
+              from={days.from}
+              to={days.to}
+              today={today}
+              leads={data.leads.filter((l) => inView(l.date)).map((l) => l.date)}
+              jobs={data.jobs.filter((j) => inView(j.date)).map((j) => ({ date: j.date, revenue: j.revenue, cost: j.cost?.inspection ?? 0 }))}
+              overhead={a.adSpend + a.agencyFee + a.otherCosts}
+              waiting={waitingFor(a.missing)}
+            />
+          </div>
         )}
       </section>
 
-      <ChannelTrends trends={data.trends} year={year} currentMonth={currentMonth} highlight={trendHighlight} note={trendNote} />
-
       {month && view === 'end' && (
-        <HalvesTable
-          ym={ym}
-          h1={month.mid.all}
-          h2={month.h2.all}
-          total={a}
-          first={AD_CHANNELS.map((c) => month.spend[c.key].ads_1)}
-          second={AD_CHANNELS.map((c) => month.spend[c.key].ads_2)}
-          hint={`Enter the ${[noFirst.length > 0 && viewShort(ym, 'mid'), noSecond.length > 0 && viewShort(ym, 'h2')].filter(Boolean).join(' and ')} ad spend on each channel page to fill the blanks.`}
-        />
+        <div id="mk-halves" className="scroll-mt-32">
+          <HalvesTable
+            ym={ym}
+            h1={month.mid.all}
+            h2={month.h2.all}
+            total={a}
+            hint={
+              a.missing.ads.length
+                ? `Enter the ${a.missing.ads.map((l) => viewShort(ym, l === 'ads_1' ? 'mid' : 'h2')).join(' and ')} ad spend on each channel page to fill the blanks.`
+                : a.missing.alaan.length
+                  ? 'Enter the Alaan spend on Operating costs to fill the blanks.'
+                  : null
+            }
+          />
+        </div>
       )}
-      {(period.kind === 'quarter' || period.kind === 'year') && period.start && (
-        <PeriodReportCard
-          key={`${period.kind}-${period.start}`}
-          who="all"
-          kind={period.kind}
-          year={Number(period.start.slice(0, 4))}
-          quarter={Math.floor((Number(period.start.slice(5, 7)) - 1) / 3) + 1}
-          today={today}
-        />
-      )}
-      {month && comments && (
-        <MonthReportCard key={`report-${ym}-${view}`} who="all" ym={ym} view={view} today={today} hasSpend={!noFirst.length && !noSecond.length} leads={0} comments={comments} />
+
+      <div id="mk-trends" className="scroll-mt-32">
+        <ChannelTrends trends={data.trends} year={year} currentMonth={currentMonth} highlight={trendHighlight} note={trendNote} />
+      </div>
+
+      {period.kind !== 'all' && (
+        <div id="mk-report" className="scroll-mt-32">
+          {(period.kind === 'quarter' || period.kind === 'year') && period.start && (
+            <PeriodReportCard
+              key={`${period.kind}-${period.start}`}
+              who="all"
+              kind={period.kind}
+              year={Number(period.start.slice(0, 4))}
+              quarter={Math.floor((Number(period.start.slice(5, 7)) - 1) / 3) + 1}
+              today={today}
+            />
+          )}
+          {month && comments && (
+            <MonthReportCard key={`report-${ym}-${view}`} who="all" ym={ym} view={view} today={today} blocked={pdfBlock(a.missing, ym, null)} leads={0} comments={comments} />
+          )}
+        </div>
       )}
     </div>
   )
@@ -210,10 +248,10 @@ function ChannelCard({ channel, m, href }: { channel: (typeof AD_CHANNELS)[numbe
     { label: 'CAC', value: aed(m.cac), tip: 'Ad spend ÷ paid-ad customers' },
     { label: 'ROAS', value: times(m.roas), tip: 'Paid-ad revenue ÷ ad spend' },
     { label: 'Ad spend / car', value: aed(adPerCar(m)), tip: 'Ad spend ÷ cars inspected' },
-    { label: 'Total inspection cost', value: aed(m.cars ? m.inspectionCost : null), tip: 'Fuel + commission + card processing' },
-    { label: 'Avg inspection cost', value: aed(m.jobCostPerCar), tip: 'Per car: fuel + commission + card processing' },
+    { label: 'Total inspection cost', value: aed(m.cars ? m.inspectionCost : null), tip: 'Fuel + commission + card fees + Salik & parking' },
+    { label: 'Avg inspection cost', value: aed(m.jobCostPerCar), tip: 'Per car: fuel + commission + card fees + Salik & parking' },
     { label: 'Contribution profit / car', value: aed(m.contributionPerCar), tone: profitTone(m.contributionPerCar) },
-    { label: 'Contribution profit', value: aed(m.contribution), tone: profitTone(m.contribution), tip: 'After marketing, job costs and field extras' },
+    { label: 'Contribution profit', value: aed(m.contribution), tone: profitTone(m.contribution), tip: 'After marketing and all inspection costs' },
   ]
   const extra = [m.agencyFee ? `${aed(m.agencyFee)} agency` : null, m.otherCosts ? `${aed(m.otherCosts)} other` : null].filter(Boolean).join(' · ')
   return (

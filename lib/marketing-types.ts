@@ -93,12 +93,11 @@ export const AD_CHANNELS: { key: AdChannel; label: string; color: ChartColor; no
 export const SOCIAL: Source[] = ['tiktok', 'meta']
 
 /**
- * Direct job costs the mockup adds to every inspection (v456 marketingSettings):
- * card processing on card / online payments, and Salik / parking / field extras
- * per car. Fuel and commission come from travel legs and Payroll.
+ * Card processing on card / online payments (v456 marketingSettings). Fuel comes
+ * from travel legs, commission from Payroll, Salik & parking from the Alaan
+ * statement (lib/marketing-costs.ts).
  */
 export const CARD_FEE_RATE = 0.029
-export const FIELD_EXTRAS_PER_CAR = 15
 
 export const ATTRIBUTION_LABEL: Record<AdAttribution, string> = { paid: 'Paid ad', organic: 'Organic', unsure: 'Not sure' }
 export const CONTACT_LABEL: Record<ContactMethod, string> = {

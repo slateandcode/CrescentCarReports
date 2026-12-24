@@ -3,6 +3,8 @@ import { createClient } from '@/lib/supabase/server'
 import { assertRead, fetchAll, isMissingSchema } from '@/lib/supabase/fetch-all'
 import { IS_DEMO } from '@/lib/env'
 import { getJobCosts, type JobCost } from '@/lib/marketing-costs'
+import { getAlaanHalves } from '@/lib/alaan'
+import { ALAAN_FROM } from '@/lib/alaan-types'
 import { getCloseSnapshots, isFinalized } from '@/lib/month-close'
 import {
   MONTH_VIEWS,
@@ -81,6 +83,8 @@ interface BookingRow {
   id: string
   customer_phone: string | null
   customer_name: string | null
+  /** From Stripe, once the customer has paid online. */
+  customer_email?: string | null
   total_price: number | string | null
   /** FILS — the real online charge after a promo code. */
   amount_paid?: number | null
@@ -128,6 +132,8 @@ export interface MarketingJob {
   pkg: string
   customer: string
   car: string
+  /** The email typed on Stripe when paying; null when there is none. */
+  email: string | null
   reportId: string | null
   /** The report reference (CCR-…) when known. */
   report: string | null
@@ -204,6 +210,7 @@ function toJob(b: BookingRow, today: string, report: string | null = null): Mark
     pkg: b.package_name || 'Inspection',
     customer: b.customer_name || 'Customer',
     car: carName(b),
+    email: b.customer_email?.trim() || null,
     reportId: b.report_id,
     report,
   }
@@ -263,7 +270,7 @@ const readJobs = cache(async (fromISO: string | null): Promise<MarketingJob[]> =
       return q.range(from, to) as unknown as PromiseLike<{ data: BookingRow[] | null; error: { message: string } | null }>
     })
   const base =
-    'id, customer_phone, customer_name, total_price, amount_paid, created_at, inspection_date, payment_status, package_name, car_year, car_make, car_model, report_id, assigned_inspector, inspector:inspector_profiles!assigned_inspector(full_name)'
+    'id, customer_phone, customer_name, customer_email, total_price, amount_paid, created_at, inspection_date, payment_status, package_name, car_year, car_make, car_model, report_id, assigned_inspector, inspector:inspector_profiles!assigned_inspector(full_name)'
   const v024 = `${base}, payment_method, cash_collected_at, customer_source`
   // 033 adds attribution and deposits, 024 the payment method and source: read what exists.
   let res = await read(`${v024}, source_attribution, deposit_aed, balance_paid_at, balance_method`)
@@ -697,6 +704,9 @@ export interface ChannelMetrics {
   paidCustomers: number
   conversion: number | null
   adSpend: number
+  /** …of it, the months CPL, CAC and ROAS are worked out from, with their agency fee. */
+  adCounted: number
+  feeCounted: number
   agencyFee: number
   /** Creative / content and other marketing (038); "All channels" includes Shared. */
   otherCosts: number
@@ -717,68 +727,138 @@ export interface ChannelMetrics {
   fuel: number
   commission: number
   cardFees: number
-  /** Salik / parking / field extras, AED 15 per car. */
-  fieldExtras: number
-  /** Fuel + commission + card fees (the mockup's "total inspection cost"). */
-  inspectionCost: number
+  /** Salik & parking from the Alaan statement. */
+  salik: number
+  /** Fuel + commission + card fees + Salik & parking; null while the Alaan spend is missing. */
+  inspectionCost: number | null
   /** Average inspection cost per car; null with no cars. */
   jobCostPerCar: number | null
   contributionPerCar: number | null
-  /** Revenue − ad spend − agency − other marketing − inspection costs − field extras; null with no jobs and no spend. */
+  /** Revenue − ad spend − agency − other marketing − inspection cost; null with no jobs and no spend, or while a spend is missing. */
   contribution: number | null
+  /** The figures `contribution` is worked out from (a month left out of it is left out here too). */
+  calc: ContributionCalc
+  /**
+   * What isn't typed in yet. On a month: its halves, and the figures built on them are
+   * blank. On a quarter, a year or all time: whole months, left out of those figures.
+   */
+  missing: Missing
+}
+
+export interface ContributionCalc {
+  inquiries: number
+  customers: number
+  revenue: number
+  adSpend: number
+  agencyFee: number
+  otherCosts: number
+  inspectionCost: number
+  cars: number
+  km: number
+  estimatedCars: number
+  fuel: number
+  commission: number
+  cardFees: number
+  salik: number
+}
+
+export interface Missing {
+  /** 'ads_1' / 'ads_2' on a month, YYYY-MM otherwise. */
+  ads: string[]
+  alaan: string[]
 }
 
 const ratio = (a: number, b: number) => (b > 0 ? a / b : null)
 const sum = <T,>(xs: T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x), 0)
 const customerKey = (j: ChannelJob) => j.phone || j.id
 
-/** `jobs`: the channel's paid jobs from new customers in the period, each with its cost. */
-function metricsFor(inq: InquiryView[], jobs: ChannelJob[], spend: SpendCharge[], social: boolean): ChannelMetrics {
+/**
+ * `jobs`: the channel's paid jobs from new customers in the period, each with its cost.
+ * `out`: the months (YYYY-MM) whose ad spend / Alaan spend is missing: the figures
+ * built on it leave them out, and are blank when that leaves no month (`months`).
+ */
+function metricsFor(inq: InquiryView[], jobs: ChannelJob[], spend: SpendCharge[], social: boolean, months: string[], out: Missing, missing: Missing = out): ChannelMetrics {
   const leads = inq.filter((i) => !i.is_returning)
   const paidLeads = social ? leads.filter((i) => i.ad_attribution === 'paid') : leads
-  const paidJobs = jobs.filter((j) => j.paid)
   const customers = new Set(jobs.map(customerKey)).size
-  const paidCustomers = new Set(paidJobs.map(customerKey)).size
   const revenue = sum(jobs, (j) => j.revenue)
-  const adRevenue = sum(paidJobs, (j) => j.revenue)
-  const adSpend = sum(spend.filter((s) => s.kind === 'ads'), (s) => s.amount_aed)
-  const agencyFee = sum(spend.filter((s) => s.kind === 'agency_fee'), (s) => s.amount_aed)
-  const otherCosts = sum(spend.filter((s) => s.kind === 'creative' || s.kind === 'other'), (s) => s.amount_aed)
+  const paid = (js: ChannelJob[]) => js.filter((j) => j.paid)
+  const of = (list: SpendCharge[], kinds: SpendCharge['kind'][]) => sum(list.filter((s) => kinds.includes(s.kind)), (s) => s.amount_aed)
   const cars = jobs.length
-  const fuel = sum(jobs, (j) => j.cost?.fuel ?? 0)
-  const commission = sum(jobs, (j) => j.cost?.commission ?? 0)
-  const cardFees = sum(jobs, (j) => j.cost?.cardFee ?? 0)
-  const fieldExtras = sum(jobs, (j) => j.cost?.fieldExtras ?? 0)
-  const inspectionCost = fuel + commission + cardFees
-  const marketing = adSpend + agencyFee + otherCosts
-  const contribution = cars || marketing ? revenue - marketing - inspectionCost - fieldExtras : null
+
+  // Cost per lead, CAC and ROAS: the months whose ad spend is in.
+  const adsOk = (ym: string) => !out.ads.includes(ym)
+  const noAds = out.ads.length > 0 && !months.some(adsOk)
+  const adJobs = paid(jobs.filter((j) => adsOk(j.date.slice(0, 7))))
+  const okSpend = spend.filter((s) => adsOk(s.charge_date.slice(0, 7)))
+  const adSpend = noAds ? 0 : of(spend, ['ads'])
+  const okAds = noAds ? 0 : of(okSpend, ['ads'])
+  const okFee = noAds ? 0 : of(okSpend, ['agency_fee'])
+  const paidInquiries = paidLeads.filter((i) => adsOk(dubaiDayOf(i.received_at).slice(0, 7))).length
+  const paidCustomers = new Set(adJobs.map(customerKey)).size
+  const adRevenue = sum(adJobs, (j) => j.revenue)
+
+  // Inspection cost: the months whose Alaan spend is in.
+  const alaanOk = (ym: string) => !out.alaan.includes(ym)
+  const costed = jobs.filter((j) => alaanOk(j.date.slice(0, 7)))
+  const noCost = out.alaan.length > 0 && !months.some(alaanOk)
+  const cost = (js: ChannelJob[], f: (c: JobCost) => number) => sum(js, (j) => (j.cost ? f(j.cost) : 0))
+  const inspectionCost = noCost ? null : cost(costed, (c) => c.inspection)
+
+  // Contribution: the months with both.
+  const both = (ym: string) => adsOk(ym) && alaanOk(ym)
+  const blank = (out.ads.length > 0 || out.alaan.length > 0) && !months.some(both)
+  const own = jobs.filter((j) => both(j.date.slice(0, 7)))
+  const ownSpend = spend.filter((s) => both(s.charge_date.slice(0, 7)))
+  const calc: ContributionCalc = {
+    inquiries: leads.filter((i) => both(dubaiDayOf(i.received_at).slice(0, 7))).length,
+    customers: new Set(own.map(customerKey)).size,
+    revenue: sum(own, (j) => j.revenue),
+    adSpend: of(ownSpend, ['ads']),
+    agencyFee: of(ownSpend, ['agency_fee']),
+    otherCosts: of(ownSpend, ['creative', 'other']),
+    inspectionCost: cost(own, (c) => c.inspection),
+    cars: own.length,
+    km: cost(own, (c) => c.km),
+    estimatedCars: own.filter((j) => j.cost?.kmEstimated).length,
+    fuel: cost(own, (c) => c.fuel),
+    commission: cost(own, (c) => c.commission),
+    cardFees: cost(own, (c) => c.cardFee),
+    salik: cost(own, (c) => c.salik ?? 0),
+  }
+  const marketing = calc.adSpend + calc.agencyFee + calc.otherCosts
+  const contribution = !blank && (calc.cars || marketing) ? calc.revenue - marketing - calc.inspectionCost : null
   return {
     inquiries: leads.length,
-    paidInquiries: paidLeads.length,
+    paidInquiries,
     customers,
     paidCustomers,
     conversion: ratio(customers, leads.length),
     adSpend,
-    agencyFee,
-    otherCosts,
+    adCounted: okAds,
+    feeCounted: okFee,
+    agencyFee: of(spend, ['agency_fee']),
+    otherCosts: of(spend, ['creative', 'other']),
     revenue,
     adRevenue,
     aov: ratio(revenue, cars),
-    cpl: adSpend > 0 ? ratio(adSpend, paidLeads.length) : null,
-    cac: adSpend > 0 ? ratio(adSpend, paidCustomers) : null,
-    roas: ratio(adRevenue, adSpend),
-    roasInclAgency: ratio(adRevenue, adSpend + agencyFee),
+    cpl: okAds > 0 ? ratio(okAds, paidInquiries) : null,
+    cac: okAds > 0 ? ratio(okAds, paidCustomers) : null,
+    roas: ratio(adRevenue, okAds),
+    roasInclAgency: noAds ? null : ratio(adRevenue, okAds + okFee),
     cars,
-    km: sum(jobs, (j) => j.cost?.km ?? 0),
+    km: cost(jobs, (c) => c.km),
     estimatedCars: jobs.filter((j) => j.cost?.kmEstimated).length,
-    fuel,
-    commission,
-    cardFees,
-    fieldExtras,
+    fuel: cost(jobs, (c) => c.fuel),
+    commission: cost(jobs, (c) => c.commission),
+    cardFees: cost(jobs, (c) => c.cardFee),
+    salik: cost(costed, (c) => c.salik ?? 0),
     inspectionCost,
-    jobCostPerCar: ratio(inspectionCost, cars),
-    contributionPerCar: contribution === null ? null : ratio(contribution, cars),
+    jobCostPerCar: inspectionCost === null ? null : ratio(inspectionCost, costed.length),
+    contributionPerCar: contribution === null ? null : ratio(contribution, calc.cars),
     contribution,
+    calc,
+    missing,
   }
 }
 
@@ -805,6 +885,8 @@ export interface MarketingOverview extends WindowMetrics {
   trendYear: number
   /** With `{ month }`: that month split into its halves. */
   halves: MonthHalves | null
+  /** With `{ lifetime }`: what a customer is worth, all time, whatever the period. */
+  lifetime: Record<ReportWho, Lifetime> | null
   /** New leads in the period (returning customers left out): the day each came in, and its channel. */
   leads: { date: string; channel: AdChannel }[]
   /**
@@ -812,6 +894,20 @@ export interface MarketingOverview extends WindowMetrics {
    * from a new customer — oldest first, with its cost and report reference.
    */
   jobs: ChannelJob[]
+}
+
+/** Customer lifetime value: per-car figures × cars per customer. */
+export interface Lifetime {
+  revenue: number | null
+  contribution: number | null
+}
+const lifetimeOf = (w: WindowMetrics) => {
+  const of = (m: ChannelMetrics): Lifetime => {
+    const per = m.customers ? m.cars / m.customers : null
+    const times = (v: number | null) => (per === null || v === null ? null : v * per)
+    return { revenue: times(m.aov), contribution: times(m.contributionPerCar) }
+  }
+  return { google: of(w.channels.google), tiktok: of(w.channels.tiktok), meta: of(w.channels.meta), all: of(w.all) } satisfies Record<ReportWho, Lifetime>
 }
 
 const inRange = (d: string, s: string | null, e: string) => (s === null || d >= s) && d < e
@@ -834,38 +930,79 @@ async function loadBooks(from: string | null, to: string) {
 
   const leadsIn = (s: string | null, e: string, ch?: AdChannel) => inq.filter((i) => inRange(dubaiDayOf(i.received_at), s, e) && (ch ? i.source === ch : isAdChannel(i.source)))
   const jobsIn = (s: string | null, e: string, ch?: AdChannel) => attributed.filter((j) => j.counted && inRange(j.date, s, e) && (!ch || j.channel === ch))
-  /** `feeOf`: a half month carries half of that month's agency fee, whichever day it was charged. */
-  const pick = (s: string | null, e: string, ch?: AdChannel, feeOf?: string) => {
+  /** `feeMonth`: a half month carries half of that month's agency fee, whichever day it was charged. */
+  const pick = (s: string | null, e: string, ch?: AdChannel, feeMonth?: string) => {
     // A channel's own charges; the blended view adds Shared.
     const own = spend.filter((x) => !ch || x.channel === ch)
     return {
       inq: leadsIn(s, e, ch),
       jobs: jobsIn(s, e, ch),
-      spend: feeOf
+      spend: feeMonth
         ? [
             ...own.filter((x) => x.kind !== 'agency_fee' && inRange(x.charge_date, s, e)),
-            ...own.filter((x) => x.kind === 'agency_fee' && x.charge_date.slice(0, 7) === feeOf).map((x) => ({ ...x, amount_aed: x.amount_aed / 2 })),
+            ...own.filter((x) => x.kind === 'agency_fee' && x.charge_date.slice(0, 7) === feeMonth).map((x) => ({ ...x, amount_aed: x.amount_aed / 2 })),
           ]
         : own.filter((x) => inRange(x.charge_date, s, e)),
     }
   }
-  const channelIn = (s: string | null, e: string, ch: AdChannel, feeOf?: string) => {
-    const p = pick(s, e, ch, feeOf)
-    return metricsFor(p.inq, p.jobs, p.spend, SOCIAL.includes(ch))
+
+  // What isn't typed in yet, by half: each channel's ad spend, and the Alaan spend.
+  const firstTyped = [from?.slice(0, 7) ?? '', SPEND_FROM].sort()[1]
+  const nowYm = today.slice(0, 7)
+  const gaps: { ym: string; line: HalfLine; ads: AdChannel[]; alaan: boolean }[] = []
+  const alaan = await getAlaanHalves([from?.slice(0, 7) ?? '', ALAAN_FROM].sort()[1], [addDays(to, -1).slice(0, 7), nowYm].sort()[0])
+  for (let ym = firstTyped; ym <= nowYm && `${ym}-01` < to; ym = nextMonth(ym)) {
+    const by = AD_CHANNELS.map((c) => ({ key: c.key, halves: halvesOf(spend, ym, c.key) }))
+    for (const line of ['ads_1', 'ads_2'] as HalfLine[]) {
+      if (viewDays(ym, line === 'ads_1' ? 'mid' : 'h2').from > today) continue
+      gaps.push({
+        ym,
+        line,
+        ads: by.filter((c) => c.halves[line].amount === null).map((c) => c.key),
+        alaan: alaan.some((h) => h.ym === ym && h.line === line && !h.recorded),
+      })
+    }
   }
-  const windowOf = (s: string | null, e: string, feeOf?: string): WindowMetrics => {
-    const channels = Object.fromEntries(AD_CHANNELS.map(({ key }) => [key, channelIn(s, e, key, feeOf)])) as Record<AdChannel, ChannelMetrics>
-    const p = pick(s, e, undefined, feeOf)
-    const all = metricsFor(p.inq, p.jobs, p.spend, false)
-    // Blended paid figures: social channels only count paid-ad leads.
-    all.paidInquiries = AD_CHANNELS.reduce((a, c) => a + channels[c.key].paidInquiries, 0)
-    all.paidCustomers = AD_CHANNELS.reduce((a, c) => a + channels[c.key].paidCustomers, 0)
-    all.cpl = all.adSpend > 0 ? ratio(all.adSpend, all.paidInquiries) : null
-    all.cac = all.adSpend > 0 ? ratio(all.adSpend, all.paidCustomers) : null
-    // ROAS too: organic revenue isn't returned by ad spend.
-    all.adRevenue = AD_CHANNELS.reduce((a, c) => a + channels[c.key].adRevenue, 0)
-    all.roas = ratio(all.adRevenue, all.adSpend)
-    all.roasInclAgency = ratio(all.adRevenue, all.adSpend + all.agencyFee)
+  /** What's missing in a window: a month's halves (`view`), or whole months. */
+  const gapsIn = (s: string | null, e: string, chans: AdChannel[], view?: { ym: string; view: MonthView }) => {
+    const mine = gaps.filter((g) => (view ? g.ym === view.ym && (view.view === 'end' || (view.view === 'mid') === (g.line === 'ads_1')) : inRange(`${g.ym}-01`, s, e)))
+    const ads = mine.filter((g) => g.ads.some((c) => chans.includes(c)))
+    const cost = mine.filter((g) => g.alaan)
+    const uniq = (xs: string[]) => [...new Set(xs)]
+    return {
+      out: { ads: uniq(ads.map((g) => g.ym)), alaan: uniq(cost.map((g) => g.ym)) },
+      missing: { ads: uniq(ads.map((g) => (view ? g.line : g.ym))), alaan: uniq(cost.map((g) => (view ? g.line : g.ym))) },
+    }
+  }
+  const monthsIn = (s: string | null, e: string, dates: string[]) => {
+    if (s === null) return [...new Set(dates.map((d) => d.slice(0, 7)))]
+    const list: string[] = []
+    for (let ym = s.slice(0, 7); `${ym}-01` < e && ym <= nowYm; ym = nextMonth(ym)) list.push(ym)
+    return list
+  }
+  type View = { ym: string; view: MonthView }
+  const feeOf = (v?: View) => (v && v.view !== 'end' ? v.ym : undefined)
+  const channelIn = (s: string | null, e: string, ch: AdChannel, view?: View, gapsOf: AdChannel[] = [ch]) => {
+    const p = pick(s, e, ch, feeOf(view))
+    const g = gapsIn(s, e, gapsOf, view)
+    return metricsFor(p.inq, p.jobs, p.spend, SOCIAL.includes(ch), monthsIn(s, e, [...p.jobs.map((j) => j.date), ...p.spend.map((x) => x.charge_date)]), g.out, g.missing)
+  }
+  const windowOf = (s: string | null, e: string, view?: View): WindowMetrics => {
+    const every = AD_CHANNELS.map((c) => c.key)
+    const channels = Object.fromEntries(every.map((key) => [key, channelIn(s, e, key, view)])) as Record<AdChannel, ChannelMetrics>
+    const p = pick(s, e, undefined, feeOf(view))
+    const g = gapsIn(s, e, every, view)
+    const all = metricsFor(p.inq, p.jobs, p.spend, false, monthsIn(s, e, [...p.jobs.map((j) => j.date), ...p.spend.map((x) => x.charge_date)]), g.out, g.missing)
+    // Blended paid figures: social channels only count paid-ad leads, customers and revenue
+    // (organic revenue isn't returned by ad spend), over the months every channel's spend is in.
+    const paid = g.out.ads.length ? every.map((key) => channelIn(s, e, key, view, every)) : Object.values(channels)
+    all.paidInquiries = sum(paid, (m) => m.paidInquiries)
+    all.paidCustomers = sum(paid, (m) => m.paidCustomers)
+    all.adRevenue = sum(paid, (m) => m.adRevenue)
+    all.cpl = all.adCounted > 0 ? ratio(all.adCounted, all.paidInquiries) : null
+    all.cac = all.adCounted > 0 ? ratio(all.adCounted, all.paidCustomers) : null
+    all.roas = ratio(all.adRevenue, all.adCounted)
+    all.roasInclAgency = all.roas === null ? null : ratio(all.adRevenue, all.adCounted + all.feeCounted)
     return { channels, all }
   }
   const monthOf = (ym: string): MonthHalves => ({
@@ -873,7 +1010,7 @@ async function loadBooks(from: string | null, to: string) {
     ...(Object.fromEntries(
       MONTH_VIEWS.map((v) => {
         const d = viewDays(ym, v)
-        return [v, windowOf(d.from, d.end, v === 'end' ? undefined : ym)]
+        return [v, windowOf(d.from, d.end, { ym, view: v })]
       }),
     ) as Record<MonthView, WindowMetrics>),
     spend: Object.fromEntries(AD_CHANNELS.map((c) => [c.key, halvesOf(spend, ym, c.key)])) as MonthHalves['spend'],
@@ -888,11 +1025,11 @@ export async function getMarketingOverview(
     previous: { start: string; end: string } | null
     year: number
   },
-  opts: { jobs?: boolean; month?: boolean } = {},
+  opts: { jobs?: boolean; month?: boolean; lifetime?: boolean } = {},
 ): Promise<MarketingOverview> {
   const yearStart = `${range.year}-01-01`
   const yearEnd = `${range.year + 1}-01-01`
-  const from = range.start === null ? null : ([range.start, range.previous?.start, yearStart].filter((x): x is string => !!x).sort()[0] ?? null)
+  const from = range.start === null || opts.lifetime ? null : ([range.start, range.previous?.start, yearStart].filter((x): x is string => !!x).sort()[0] ?? null)
   const to = [range.end, yearEnd].sort().reverse()[0]
   const books = await loadBooks(from, to)
 
@@ -907,7 +1044,7 @@ export async function getMarketingOverview(
     for (const { key } of AD_CHANNELS) {
       const mt = books.channelIn(s, e, key)
       const v = (x: number | null) => (future ? null : x)
-      trends.spend[key].push(v(mt.adSpend))
+      trends.spend[key].push(v(mt.missing.ads.length ? null : mt.adSpend))
       trends.inquiries[key].push(v(mt.inquiries))
       trends.customers[key].push(v(mt.customers))
       trends.cars[key].push(v(mt.cars))
@@ -923,6 +1060,7 @@ export async function getMarketingOverview(
     : []
   return {
     ...books.windowOf(range.start, range.end),
+    lifetime: opts.lifetime ? lifetimeOf(books.windowOf(null, addDays(books.today, 1))) : null,
     previousInquiries,
     trends,
     trendYear: range.year,
@@ -945,8 +1083,21 @@ export interface ReportLead {
   note: string
   cars: number
   revenue: number
+  /** The cars it paid for, with the email typed on Stripe. */
+  paid: { car: string; email: string | null }[]
   /** A paid car whose inquiry isn't in this period: listed so the totals match, not counted as a lead. */
   jobOnly: boolean
+}
+
+/** What the per-day graphs are drawn from. */
+export interface DailySeries {
+  /** The day each inquiry came in. */
+  inquiries: string[]
+  jobs: { date: string; revenue: number; cost: number }[]
+  /** The period's ad spend, agency fee and other marketing, spread over its days. */
+  overhead: number
+  /** Contribution profit for the whole period. */
+  contribution: number
 }
 
 /** Everything one month report needs (1–15, 16–end or Month-End). */
@@ -954,7 +1105,10 @@ export interface MonthReportData {
   who: ReportWho
   view: MonthView
   halves: MonthHalves
-  daily: { inquiries: string[]; jobs: { date: string; revenue: number }[] }
+  daily: DailySeries
+  /** "All" only: the same per channel, for the three-line pages. */
+  series: (DailySeries & { channel: AdChannel })[]
+  lifetime: Lifetime
   /** One channel only; empty for "all". */
   leads: ReportLead[]
   comments: ReportComments
@@ -962,15 +1116,34 @@ export interface MonthReportData {
 
 export async function getMonthReport(who: ReportWho, ym: string, view: MonthView): Promise<MonthReportData> {
   const d = viewDays(ym, view)
-  const [books, comments] = await Promise.all([loadBooks(`${ym}-01`, `${nextMonth(ym)}-01`), getReportComments(who, ym, view)])
+  const [books, comments] = await Promise.all([loadBooks(null, [`${nextMonth(ym)}-01`, addDays(dubaiToday(), 1)].sort()[1]), getReportComments(who, ym, view)])
   const ch = who === 'all' ? undefined : who
   const inquiries = books.leadsIn(d.from, d.end, ch).filter((i) => !i.is_returning)
   const jobs = books.jobsIn(d.from, d.end, ch)
+  const halves = books.monthOf(ym)
+  const now = halves[view]
+  const dailyOf = (inq: InquiryView[], js: ChannelJob[], m: ChannelMetrics): DailySeries => ({
+    inquiries: inq.map((i) => dubaiDayOf(i.received_at)),
+    jobs: js.map((j) => ({ date: j.date, revenue: j.revenue, cost: j.cost?.inspection ?? 0 })),
+    overhead: m.adSpend + m.agencyFee + m.otherCosts,
+    contribution: m.contribution ?? 0,
+  })
   return {
     who,
     view,
-    halves: books.monthOf(ym),
-    daily: { inquiries: inquiries.map((i) => dubaiDayOf(i.received_at)), jobs: jobs.map((j) => ({ date: j.date, revenue: j.revenue })) },
+    halves,
+    daily: dailyOf(inquiries, jobs, ch ? now.channels[ch] : now.all),
+    series: ch
+      ? []
+      : AD_CHANNELS.map((c) => ({
+          channel: c.key,
+          ...dailyOf(
+            inquiries.filter((i) => i.source === c.key),
+            jobs.filter((j) => j.channel === c.key),
+            now.channels[c.key],
+          ),
+        })),
+    lifetime: lifetimeOf(books.windowOf(null, addDays(books.today, 1)))[who],
     leads: ch ? leadLog(inquiries, jobs) : [],
     comments,
   }
@@ -980,19 +1153,21 @@ export async function getMonthReport(who: ReportWho, ym: string, view: MonthView
 function leadLog(inquiries: InquiryView[], jobs: ChannelJob[]): ReportLead[] {
   const rows = [...inquiries]
     .sort((a, b) => a.received_at.localeCompare(b.received_at))
-    .map((i) => ({ inq: i, row: { date: dubaiDayOf(i.received_at), phone: i.phone, quality: i.quality ?? null, note: i.notes ?? '', cars: 0, revenue: 0, jobOnly: false } as ReportLead }))
+    .map((i) => ({ inq: i, row: { date: dubaiDayOf(i.received_at), phone: i.phone, quality: i.quality ?? null, note: i.notes ?? '', cars: 0, revenue: 0, paid: [], jobOnly: false } as ReportLead }))
   const extra: ReportLead[] = []
   for (const j of jobs) {
     const hit = rows.find((r) => r.inq.credited && r.inq.matched_booking?.id === j.id) ?? (j.phone ? rows.find((r) => r.inq.phone === j.phone) : undefined)
     if (hit) {
       hit.row.cars++
       hit.row.revenue += j.revenue
+      hit.row.paid.push({ car: j.car, email: j.email })
       continue
     }
     const same = j.phone ? extra.find((x) => x.phone === j.phone) : undefined
     if (same) {
       same.cars++
       same.revenue += j.revenue
+      same.paid.push({ car: j.car, email: j.email })
       continue
     }
     const lead = j.inquiryAt ? dubaiDayOf(j.inquiryAt) : null
@@ -1003,61 +1178,79 @@ function leadLog(inquiries: InquiryView[], jobs: ChannelJob[]): ReportLead[] {
       note: lead && lead < j.date ? `Inquiry from ${new Date(`${lead}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}` : 'Booked without a logged inquiry',
       cars: 1,
       revenue: j.revenue,
+      paid: [{ car: j.car, email: j.email }],
       jobOnly: true,
     })
   }
   return [...rows.map((r) => r.row), ...extra].sort((a, b) => a.date.localeCompare(b.date))
 }
 
-/** One channel's month for the quarterly and annual reports; sums add up across months and channels. */
+/** One channel's month (or all channels') for the quarterly and annual reports; sums add up across months. */
 export interface PeriodRecord {
   spend: number
   agency: number
   other: number
   inq: number
-  paidInq: number
   cust: number
-  paidCust: number
   cars: number
   revenue: number
+  /** 1 when the month's ad spend is in; CPL, CAC and ROAS are worked out from those months only. */
+  adsIn: number
+  adCounted: number
+  feeCounted: number
+  paidInq: number
+  paidCust: number
   adRevenue: number
-  fuel: number
-  comm: number
-  card: number
-  extras: number
+  /** 1 when the ad spend and the Alaan spend are both in; the profit lines count those months only. */
+  profitIn: number
+  profit: number
+  pRevenue: number
+  pSpend: number
+  pAgency: number
+  pOther: number
+  pFuel: number
+  pComm: number
+  pCard: number
+  pSalik: number
 }
+export type PeriodRecords = Record<string, PeriodRecord>
 
-/** Records by "channel|YYYY-MM" for whole years; months with nothing recorded are absent. 'shared' holds costs tied to no channel. */
-export async function getPeriodRecords(fromYear: number, toYear: number): Promise<Record<string, PeriodRecord>> {
-  const books = await loadBooks(`${fromYear}-01-01`, `${toYear + 1}-01-01`)
-  const out: Record<string, PeriodRecord> = {}
+const recordOf = (m: ChannelMetrics): PeriodRecord => ({
+  spend: m.adSpend,
+  agency: m.agencyFee,
+  other: m.otherCosts,
+  inq: m.inquiries,
+  cust: m.customers,
+  cars: m.cars,
+  revenue: m.revenue,
+  adsIn: m.missing.ads.length ? 0 : 1,
+  adCounted: m.adCounted,
+  feeCounted: m.feeCounted,
+  paidInq: m.paidInquiries,
+  paidCust: m.paidCustomers,
+  adRevenue: m.adRevenue,
+  profitIn: m.missing.ads.length || m.missing.alaan.length ? 0 : 1,
+  profit: m.contribution ?? 0,
+  pRevenue: m.calc.revenue,
+  pSpend: m.calc.adSpend,
+  pAgency: m.calc.agencyFee,
+  pOther: m.calc.otherCosts,
+  pFuel: m.calc.fuel,
+  pComm: m.calc.commission,
+  pCard: m.calc.cardFees,
+  pSalik: m.calc.salik,
+})
+
+/** Records by "google|YYYY-MM" … "all|YYYY-MM" for whole years (months with nothing recorded are absent), and the all-time lifetime value. */
+export async function getPeriodRecords(fromYear: number, toYear: number): Promise<{ records: PeriodRecords; lifetime: Record<ReportWho, Lifetime> }> {
+  const books = await loadBooks(null, [`${toYear + 1}-01-01`, addDays(dubaiToday(), 1)].sort()[1])
+  const records: PeriodRecords = {}
   for (let ym = `${fromYear}-01`; ym <= `${toYear}-12` && `${ym}-01` <= books.today; ym = nextMonth(ym)) {
     const w = books.windowOf(`${ym}-01`, `${nextMonth(ym)}-01`)
-    for (const { key } of AD_CHANNELS) {
-      const m = w.channels[key]
-      if (!m.inquiries && !m.cars && !m.adSpend && !m.agencyFee && !m.otherCosts) continue
-      out[`${key}|${ym}`] = {
-        spend: m.adSpend,
-        agency: m.agencyFee,
-        other: m.otherCosts,
-        inq: m.inquiries,
-        paidInq: m.paidInquiries,
-        cust: m.customers,
-        paidCust: m.paidCustomers,
-        cars: m.cars,
-        revenue: m.revenue,
-        adRevenue: m.adRevenue,
-        fuel: m.fuel,
-        comm: m.commission,
-        card: m.cardFees,
-        extras: m.fieldExtras,
-      }
-    }
-    const shared = w.all.otherCosts - sum(AD_CHANNELS, (c) => w.channels[c.key].otherCosts)
-    if (shared > 0.005)
-      out[`shared|${ym}`] = { spend: 0, agency: 0, other: shared, inq: 0, paidInq: 0, cust: 0, paidCust: 0, cars: 0, revenue: 0, adRevenue: 0, fuel: 0, comm: 0, card: 0, extras: 0 }
+    for (const [key, m] of [...AD_CHANNELS.map((c) => [c.key, w.channels[c.key]] as const), ['all', w.all] as const])
+      if (m.inquiries || m.cars || m.adSpend || m.agencyFee || m.otherCosts) records[`${key}|${ym}`] = recordOf(m)
   }
-  return out
+  return { records, lifetime: lifetimeOf(books.windowOf(null, addDays(books.today, 1))) }
 }
 
 /** The CEO's comments on one report (empty when none, or before 053). */

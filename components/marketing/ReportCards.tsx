@@ -23,7 +23,7 @@ const FAILED = 'Could not create the report. Check your connection and try again
  * The month report: optional comments (saved as they're typed, printed last), then
  * the PDF download. Locked until the period is over and its ad spend is in.
  */
-export function MonthReportCard({ who, ym, view, today, hasSpend, leads, comments }: { who: ReportWho; ym: string; view: MonthView; today: string; hasSpend: boolean; leads: number; comments: ReportComments }) {
+export function MonthReportCard({ who, ym, view, today, blocked, leads, comments }: { who: ReportWho; ym: string; view: MonthView; today: string; /** Why it can't be made yet, once it has opened. */ blocked: string | null; leads: number; comments: ReportComments }) {
   const [c, setC] = useState(comments)
   const [status, setStatus] = useState<{ text: string; bad?: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -111,10 +111,10 @@ export function MonthReportCard({ who, ym, view, today, hasSpend, leads, comment
         <textarea rows={3} value={c.notes} maxLength={2000} onChange={(e) => change({ notes: e.target.value })} placeholder="What should be kept, stopped or changed?" className="input-base !h-auto w-full py-3 text-sm" />
       </label>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-        <p role="status" className={cn('min-w-0 flex-1 text-[12.5px]', status?.bad ? 'font-medium text-fail' : 'text-text-secondary')}>
-          {status?.text ?? (!ready ? `Opens on ${dayLabel(opens)}.` : !hasSpend ? who === 'all' ? 'Enter the ad spend on each channel page first.' : 'Enter the ad spend at the top first.' : includes)}
+        <p role="status" className={cn('min-w-0 flex-1 basis-56 text-[12.5px]', status?.bad ? 'font-medium text-fail' : 'text-text-secondary')}>
+          {status?.text ?? (!ready ? `Opens on ${dayLabel(opens)}.` : (blocked ?? includes))}
         </p>
-        <button type="button" onClick={make} disabled={!ready || !hasSpend || busy} className="btn-primary h-12 text-sm disabled:opacity-40">
+        <button type="button" onClick={make} disabled={!ready || !!blocked || busy} className="btn-primary h-12 text-sm disabled:opacity-40">
           {ready ? <Download size={16} /> : <Lock size={16} />} Download PDF report
         </button>
       </div>
@@ -132,11 +132,11 @@ export function PeriodReportCard({ who, kind, year, quarter, today }: { who: Rep
     setBusy(true)
     setStatus({ text: 'Creating…' })
     try {
-      const [r, pdf] = await Promise.all([loadPeriodReport(kind, year), import('@/lib/marketing-pdf')])
+      const [r, pdf] = await Promise.all([loadPeriodReport(who, kind, year), import('@/lib/marketing-pdf')])
       if (!r.ok) return setStatus({ text: r.error, bad: true })
       const soFar = running ? ` (so far, up to ${dayLabel(today)})` : ''
       const name = pdf.periodFileName(who, kind, year, quarter)
-      download(name, kind === 'quarter' ? pdf.quarterReportPdf(who, year, quarter, r.records, soFar) : pdf.yearReportPdf(who, year, r.records, soFar))
+      download(name, kind === 'quarter' ? pdf.quarterReportPdf(who, year, quarter, r.records, r.lifetime, soFar) : pdf.yearReportPdf(who, year, r.records, r.lifetime, soFar))
       setStatus({ text: `Downloaded ${name}` })
     } catch (e) {
       console.error(e)

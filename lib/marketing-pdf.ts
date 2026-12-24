@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf'
 import autoTable, { type CellHookData, type UserOptions } from 'jspdf-autotable'
-import type { ChannelMetrics, MonthReportData, PeriodRecord } from './marketing'
-import { AD_CHANNELS, CARD_FEE_RATE, FIELD_EXTRAS_PER_CAR, QUALITY_LABEL, formatPhone, type AdChannel } from './marketing-types'
+import type { ChannelMetrics, DailySeries, Lifetime, MonthReportData, PeriodRecord, PeriodRecords } from './marketing'
+import { AD_CHANNELS, CARD_FEE_RATE, QUALITY_LABEL, formatPhone, type AdChannel } from './marketing-types'
 import { LEAD_QUALITY_LABEL, dayLabel, viewDays, viewLong, viewShort, type MonthView, type ReportWho } from './marketing-halves'
 
 /**
@@ -22,6 +22,8 @@ const AMBER: RGB = [176, 98, 10]
 const RED: RGB = [200, 45, 45]
 const TEAL: RGB = [16, 60, 60]
 const WHITE: RGB = [255, 255, 255]
+/** Google blue, TikTok orange, Meta violet. */
+const CHANNEL_RGB: Record<AdChannel, RGB> = { google: [37, 125, 224], tiktok: [244, 114, 48], meta: [106, 76, 226] }
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 /** The built-in PDF font knows Western letters only. Anything else is left out rather than printed as garbage. */
@@ -152,20 +154,31 @@ type Report = ReturnType<typeof startReport>
 const per = (a: number, b: number) => (b ? a / b : null)
 const leadAvg = (m: ChannelMetrics) => (m.customers ? (m.cars / m.customers).toFixed(2) : '-')
 
-function summary(r: Report, m: ChannelMetrics, agency: boolean, half: boolean) {
+function summary(r: Report, m: ChannelMetrics, agency: boolean, half: boolean, ltv: Lifetime) {
   r.group('Financial summary', [
     ['Revenue', aed(m.revenue), `${m.cars} paid car${m.cars === 1 ? '' : 's'}`],
     ['Ad spend', aed(m.adSpend), m.otherCosts ? `+ ${aed(m.otherCosts)} other marketing` : undefined],
     ...(agency ? [['Agency fee', aed(m.agencyFee), half ? 'Half of monthly fee' : undefined] as Box] : []),
-    ['Inspection cost', aed(m.inspectionCost), 'Fuel, commission, cards'],
+    ['Inspection cost', aed(m.inspectionCost ?? 0), 'Incl. Salik & parking'],
     ['Contribution profit', aed(m.contribution ?? 0)],
   ])
   r.group('Sales funnel', [
     ['Total inquiries', int(m.inquiries)],
+    ['Conversion rate', pctOr(m.conversion), 'Customers ÷ inquiries'],
     ['Sales converted', int(m.customers)],
     ['Cars inspected', int(m.cars)],
     ['Cars per customer', leadAvg(m), 'Cars ÷ customers'],
-    ['Conversion rate', pctOr(m.conversion), 'Customers ÷ inquiries'],
+  ])
+  r.group('Per-inspection economics', [
+    ['AOV', aedOr(m.aov), 'Revenue ÷ cars'],
+    ['Ad spend / car', aedOr(per(m.adSpend, m.cars))],
+    ...(agency ? [['Agency fee / car', aedOr(per(m.agencyFee, m.cars))] as Box] : []),
+    ['Avg inspection cost', aedOr(m.jobCostPerCar)],
+    ['Contribution profit / car', aedOr(m.contributionPerCar)],
+  ])
+  r.group('Customer lifetime value · all time', [
+    ['Revenue LTV', aedOr(ltv.revenue), 'AOV × cars per customer'],
+    ['Contribution profit LTV', aedOr(ltv.contribution), 'Contribution profit / car × cars per customer'],
   ])
   r.group('Marketing efficiency', [
     ['CPL', aedOr(m.cpl), 'Ad spend ÷ inquiries'],
@@ -173,49 +186,115 @@ function summary(r: Report, m: ChannelMetrics, agency: boolean, half: boolean) {
     ['ROAS', timesOr(m.roas), 'Revenue ÷ ad spend'],
     ...(agency ? [['ROAS incl. agency', timesOr(m.roasInclAgency), 'Revenue ÷ (ads + agency)'] as Box] : []),
   ])
-  r.group('Per-inspection economics', [
-    ['AOV', aedOr(m.aov), 'Revenue ÷ cars'],
-    ['Ad spend / car', aedOr(per(m.adSpend, m.cars))],
-    ['Avg inspection cost', aedOr(m.jobCostPerCar)],
-    ['Contribution profit / car', aedOr(m.contributionPerCar)],
-  ])
 }
 
-/** "Day by day": inquiries, cars and revenue for every day. */
-function dayByDay(r: Report, from: string, to: string, daily: MonthReportData['daily']) {
+const daysOf = (from: string, to: string) => {
   const days: string[] = []
   for (let t = Date.parse(`${from}T12:00:00Z`); t <= Date.parse(`${to}T12:00:00Z`); t += 86_400_000) days.push(new Date(t).toISOString().slice(0, 10))
-  const jobs = (d: string) => daily.jobs.filter((j) => j.date === d)
+  return days
+}
+const total = (v: number[]) => v.reduce((a, x) => a + x, 0)
+/** Inquiries, cars and revenue per day. */
+const DAILY: { title: string; of: (s: DailySeries, day: string) => number; color: RGB; money: boolean }[] = [
+  { title: 'Inquiries per day', of: (s, d) => s.inquiries.filter((x) => x === d).length, color: TEAL, money: false },
+  { title: 'Cars per day', of: (s, d) => s.jobs.filter((j) => j.date === d).length, color: GREEN, money: false },
+  { title: 'Revenue per day (AED)', of: (s, d) => total(s.jobs.filter((j) => j.date === d).map((j) => j.revenue)), color: GREEN, money: true },
+]
+
+/** One channel's "Day by day" page: inquiries, cars, revenue and contribution profit. */
+function dayByDay(r: Report, from: string, to: string, daily: DailySeries) {
+  const days = daysOf(from, to)
   r.newPage()
   r.section('Day by day')
-  const graphs: [string, number[], RGB, boolean][] = [
-    ['Inquiries per day', days.map((d) => daily.inquiries.filter((x) => x === d).length), TEAL, false],
-    ['Cars per day', days.map((d) => jobs(d).length), GREEN, false],
-    ['Revenue per day (AED)', days.map((d) => jobs(d).reduce((a, j) => a + j.revenue, 0)), GREEN, true],
+  const graphs = [
+    ...DAILY,
+    {
+      title: 'Contribution profit per day (AED)',
+      of: (s: DailySeries, d: string) => total(s.jobs.filter((j) => j.date === d).map((j) => j.revenue - j.cost)) - s.overhead / days.length,
+      color: GREEN,
+      money: true,
+    },
   ]
-  for (const [title, values, color, money] of graphs) {
-    const total = values.reduce((a, v) => a + v, 0)
-    r.put(title, r.X, r.y + 8, 10, true)
-    r.put(`${money ? aed(total) : int(total)} in total`, r.R, r.y + 8, 8, false, GREY, 'right')
-    lineGraph(r, { values: [values], labels: days.map((d) => String(Number(d.slice(8)))), color, money, height: 140, dot: 1.8, offset: 24 })
-    r.y += 40
+  for (const g of graphs) {
+    const values = days.map((d) => g.of(daily, d))
+    r.put(g.title, r.X, r.y + 8, 10, true)
+    r.put(`${g.money ? aed(total(values)) : int(total(values))} in total`, r.R, r.y + 8, 8, false, GREY, 'right')
+    lineGraph(r, { values: [values], labels: days.map((d) => String(Number(d.slice(8)))), color: g.color, money: g.money, height: 100, dot: 1.9, offset: 24 })
+    r.y += 34
   }
 }
 
-/** One line graph under `r.y`, with a 4-step axis; `r.y` ends on its base line. */
+/** All channels: a page each for inquiries, cars and revenue (one graph per channel, same scale), then one bar per channel for contribution profit. */
+function channelPages(r: Report, from: string, to: string, d: MonthReportData) {
+  const days = daysOf(from, to)
+  const name = (c: AdChannel) => AD_CHANNELS.find((x) => x.key === c)!.label
+  for (const g of DAILY) {
+    const sets = d.series.map((s) => ({ channel: s.channel, values: days.map((day) => g.of(s, day)) }))
+    const show = (v: number) => (g.money ? aed(v) : int(v))
+    r.newPage()
+    r.section(g.title)
+    r.put(`All channels: ${show(total(sets.flatMap((s) => s.values)))} in total`, r.X, r.y - 2, 9, false, GREY)
+    r.y += 12
+    const scale = sets.flatMap((s) => s.values)
+    for (const s of sets) {
+      r.put(name(s.channel), r.X, r.y + 8, 10, true)
+      r.put(`${show(total(s.values))} in total`, r.R, r.y + 8, 8, false, GREY, 'right')
+      lineGraph(r, { values: [s.values, scale], labels: days.map((x) => String(Number(x.slice(8)))), color: CHANNEL_RGB[s.channel], money: g.money, height: 130, dot: 1.9, offset: 24 })
+      r.y += 34
+    }
+  }
+
+  const { doc, R } = r
+  r.newPage()
+  r.section('Contribution profit')
+  r.put('Revenue - inspection cost - ad spend - agency fee - other marketing, for the whole period.', r.X, r.y - 2, 9, false, GREY)
+  r.y += 12
+  const values = d.series.map((s) => s.contribution)
+  const { step, top, bottom } = axis(values, true)
+  const height = 220
+  const left = r.X + 36
+  const base = r.y + 40 + height
+  const each = (R - left) / values.length
+  const y = (v: number) => base - ((v - bottom) / (top - bottom)) * height
+  r.put(`All channels: ${aed(d.daily.contribution)}`, r.X, r.y + 10, 12, true)
+  for (let v = bottom; v <= top + step / 2; v += step) {
+    doc
+      .setDrawColor(...(v === 0 ? GREY : RULE))
+      .setLineWidth(v === 0 ? 0.9 : 0.6)
+      .line(left, y(v), R, y(v))
+    r.put(axisLabel(v, true), left - 6, y(v) + 2.5, 8, false, GREY, 'right')
+  }
+  values.forEach((v, i) => {
+    const mid = left + each * (i + 0.5)
+    const w = Math.min(110, each * 0.5)
+    doc.setFillColor(...CHANNEL_RGB[d.series[i].channel]).rect(mid - w / 2, Math.min(y(v), y(0)), w, Math.max(1, Math.abs(y(v) - y(0))), 'F')
+    r.put(aed(v), mid, v >= 0 ? y(v) - 6 : y(v) + 14, 12, true, INK, 'center')
+    r.put(name(d.series[i].channel), mid, base + 18, 10.5, true, INK, 'center')
+  })
+  r.y = base + 40
+}
+
+/** A 4-step axis that always includes zero. */
+function axis(values: number[], money: boolean) {
+  const hi = Math.max(0, ...values)
+  const lo = Math.min(0, ...values)
+  const rough = Math.max(1, (hi - lo) / 4)
+  const mag = 10 ** Math.floor(Math.log10(rough))
+  const step = money ? Math.ceil(rough / mag) * mag : Math.ceil(rough)
+  return { step, top: step * Math.max(1, Math.ceil(hi / step)), bottom: lo < 0 ? -step * Math.ceil(-lo / step) : 0 }
+}
+const axisLabel = (v: number, money: boolean) => (money && Math.abs(v) >= 1000 ? `${+(v / 1000).toFixed(1)}k` : String(v))
+
+/** One line graph under `r.y`; `r.y` ends on its base line. `values[0]` is drawn, any others only set the scale. */
 function lineGraph(
   r: Report,
   o: { values: [(number | null)[], ...(number | null)[][]]; labels: string[]; color: RGB; money: boolean; height: number; dot: number; offset: number; shadeLast?: number },
 ) {
   const { doc, R } = r
-  const all = o.values.flat().filter((v): v is number => v !== null)
-  const hi = Math.max(0, ...all)
-  const lo = Math.min(0, ...all)
-  const rough = Math.max(1, (hi - lo) / 4)
-  const mag = 10 ** Math.floor(Math.log10(rough))
-  const step = o.money ? Math.ceil(rough / mag) * mag : Math.ceil(rough)
-  const top = step * Math.max(1, Math.ceil(hi / step))
-  const bottom = step * Math.floor(lo / step)
+  const { step, top, bottom } = axis(
+    o.values.flat().filter((v): v is number => v !== null),
+    o.money,
+  )
   const left = r.X + 28
   const base = r.y + o.offset + o.height
   const each = (R - left) / o.labels.length
@@ -223,15 +302,16 @@ function lineGraph(
   const y = (v: number) => base - ((v - bottom) / (top - bottom)) * o.height
   if (o.shadeLast) doc.setFillColor(...SHADE).rect(R - each * o.shadeLast, base - o.height - 4, each * o.shadeLast, o.height + 4, 'F')
   for (let v = bottom; v <= top + step / 2; v += step) {
+    const zero = v === 0 && bottom < 0
     doc
-      .setDrawColor(...RULE)
-      .setLineWidth(0.6)
+      .setDrawColor(...(zero ? GREY : RULE))
+      .setLineWidth(zero ? 0.9 : 0.6)
       .line(left, y(v), R, y(v))
-    r.put(o.money && Math.abs(v) >= 1000 ? `${+(v / 1000).toFixed(1)}k` : String(v), left - 6, y(v) + 2.5, 7.5, false, GREY, 'right')
+    r.put(axisLabel(v, o.money), left - 6, y(v) + 2.5, 7.5, false, GREY, 'right')
   }
   const size = each < 17 ? 6.5 : 7.5
   o.labels.forEach((l, i) => r.put(l, x(i), base + 12, size, false, GREY, 'center'))
-  doc.setDrawColor(...o.color).setFillColor(...o.color).setLineWidth(1.4)
+  doc.setDrawColor(...o.color).setFillColor(...o.color).setLineWidth(1.5)
   const line = o.values[0]
   for (let i = 1; i < line.length; i++) {
     const [a, b] = [line[i - 1], line[i]]
@@ -306,7 +386,7 @@ export function monthReportPdf(d: MonthReportData): Blob {
 
   if (who === 'all') {
     const m = now.all
-    summary(r, m, true, half)
+    summary(r, m, true, half, d.lifetime)
     r.y += 22
     r.section('Channel comparison')
     const cols = [...AD_CHANNELS.map((c) => now.channels[c.key]), m]
@@ -331,7 +411,7 @@ export function monthReportPdf(d: MonthReportData): Blob {
       styles: { font: 'helvetica', fontSize: 8.5, textColor: INK, halign: 'right', cellPadding: { top: 3.2, bottom: 3.2, left: 6, right: 6 }, lineColor: RULE, lineWidth: { bottom: 0.5 } },
       columnStyles: { 0: { halign: 'left', cellWidth: 130 }, 4: { fontStyle: 'bold', fillColor: SHADE } },
     })
-    dayByDay(r, from, to, d.daily)
+    channelPages(r, from, to, d)
     if (view === 'end') halvesTable(r, d)
     comments(r, d.comments)
     return r.done()
@@ -340,7 +420,7 @@ export function monthReportPdf(d: MonthReportData): Blob {
   const m = now.channels[who]
   // Agency rows are Google's; a fee once recorded on another channel still has to show, or the sum wouldn't add up.
   const agency = google || m.agencyFee > 0
-  summary(r, m, agency, half)
+  summary(r, m, agency, half, d.lifetime)
   r.y += 22
   r.section('How contribution profit is calculated')
   r.y += 16
@@ -359,10 +439,8 @@ export function monthReportPdf(d: MonthReportData): Blob {
   r.line('Fuel', less(m.fuel), 'plain')
   r.line('Inspector commission', less(m.commission), 'plain')
   r.line(`Card processing (${(CARD_FEE_RATE * 100).toFixed(1)}% of card / online payments)`, less(m.cardFees), 'plain')
-  r.line('Total inspection costs', aed(m.inspectionCost), 'bold')
-  r.y += 2
-  heading('Other direct costs')
-  r.line(`Salik / parking / field extras (AED ${FIELD_EXTRAS_PER_CAR} × ${int(m.cars)} cars)`, less(m.fieldExtras), 'plain')
+  r.line('Salik & parking (from the Alaan statement)', less(m.salik), 'plain')
+  r.line('Total inspection costs', aed(m.inspectionCost ?? 0), 'bold')
   r.y += 2
   r.line('Contribution profit', aed(m.contribution ?? 0), 'result', (m.contribution ?? 0) < 0)
   r.y += 10
@@ -388,25 +466,26 @@ function leadLog(r: Report, d: MonthReportData, label: string, range: string) {
   const sum = (f: (l: MonthReportData['leads'][number]) => number) => d.leads.reduce((a, l) => a + f(l), 0)
   r.table({
     startY: r.y,
-    head: [['Date', 'Phone', 'Quality', 'Notes', 'Cars', 'Revenue (AED)']],
+    head: [['Date', 'Phone', 'Quality', 'Notes', 'Car', 'Email', 'AED']],
     body: d.leads.length
       ? d.leads.map((l, i) => [
           i && d.leads[i - 1].date === l.date ? '' : dayLabel(l.date),
           l.phone ? formatPhone(l.phone) : '-',
           l.quality ? QUALITY_LABEL[l.quality] : '-',
           cleanNote(l.note),
-          l.cars ? String(l.cars) : '-',
+          l.paid.map((c) => clean(c.car)).join('\n') || '-',
+          l.paid.map((c) => (c.email ? clean(c.email) : '-')).join('\n') || '-',
           l.revenue ? Math.round(l.revenue).toLocaleString('en-AE') : '-',
         ])
-      : [['-', 'No leads', '', '', '', '']],
-    foot: [['Total', `${leads.length} lead${leads.length === 1 ? '' : 's'}`, '', '', String(sum((l) => l.cars)), Math.round(sum((l) => l.revenue)).toLocaleString('en-AE')]],
+      : [['-', 'No leads', '', '', '', '', '']],
+    foot: [['Total', `${leads.length} lead${leads.length === 1 ? '' : 's'}`, '', '', `${sum((l) => l.cars)} car${sum((l) => l.cars) === 1 ? '' : 's'}`, '', Math.round(sum((l) => l.revenue)).toLocaleString('en-AE')]],
     showFoot: 'lastPage',
-    styles: { font: 'helvetica', fontSize: 8.5, textColor: INK, cellPadding: { top: 4, bottom: 4, left: 5, right: 5 }, lineColor: RULE, lineWidth: { bottom: 0.5 } },
+    styles: { font: 'helvetica', fontSize: 8, textColor: INK, cellPadding: { top: 4, bottom: 4, left: 3, right: 3 }, lineColor: RULE, lineWidth: { bottom: 0.5 } },
     footStyles: { fontStyle: 'bold', fillColor: SHADE, textColor: INK },
-    columnStyles: { 0: { cellWidth: 48, fontStyle: 'bold' }, 1: { cellWidth: 92 }, 2: { cellWidth: 62 }, 4: { cellWidth: 34, halign: 'right' }, 5: { cellWidth: 74, halign: 'right' } },
+    columnStyles: { 0: { cellWidth: 36, fontStyle: 'bold' }, 1: { cellWidth: 76 }, 2: { cellWidth: 50 }, 4: { cellWidth: 84 }, 5: { cellWidth: 110 }, 6: { cellWidth: 40, halign: 'right' } },
     didParseCell: (c: CellHookData) => {
       if (c.section !== 'body') {
-        if (c.column.index >= 4) c.cell.styles.halign = 'right'
+        if (c.column.index === 6) c.cell.styles.halign = 'right'
         return
       }
       if (c.column.index !== 2) return
@@ -419,16 +498,16 @@ function leadLog(r: Report, d: MonthReportData, label: string, range: string) {
 
 // ── Quarterly and annual reports ─────────────────────────────────────────────
 
-type Records = Record<string, PeriodRecord>
-const ZERO: PeriodRecord = { spend: 0, agency: 0, other: 0, inq: 0, paidInq: 0, cust: 0, paidCust: 0, cars: 0, revenue: 0, adRevenue: 0, fuel: 0, comm: 0, card: 0, extras: 0 }
-const add = (list: PeriodRecord[]) => list.reduce((a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k as keyof PeriodRecord] + b[k as keyof PeriodRecord]])) as unknown as PeriodRecord, ZERO)
-const contribution = (p: PeriodRecord) => p.revenue - p.spend - p.agency - p.other - p.fuel - p.comm - p.card - p.extras
+const FIELDS = ['spend', 'agency', 'other', 'inq', 'cust', 'cars', 'revenue', 'adsIn', 'adCounted', 'feeCounted', 'paidInq', 'paidCust', 'adRevenue', 'profitIn', 'profit', 'pRevenue', 'pSpend', 'pAgency', 'pOther', 'pFuel', 'pComm', 'pCard', 'pSalik'] as const satisfies readonly (keyof PeriodRecord)[]
+const add = (list: PeriodRecord[]) => Object.fromEntries(FIELDS.map((k) => [k, total(list.map((p) => p[k]))])) as unknown as PeriodRecord
 /** Nothing recorded: its cells show a dash. */
 const empty = (p: PeriodRecord) => !p.inq && !p.cars && !p.spend && !p.agency && !p.other
-const gather = (rec: Records, who: ReportWho, months: string[]) =>
-  add(months.flatMap((ym) => (who === 'all' ? [...AD_CHANNELS.map((c) => c.key as string), 'shared'] : [who]).map((c) => rec[`${c}|${ym}`]).filter((x): x is PeriodRecord => !!x)))
+const gather = (rec: PeriodRecords, who: ReportWho, months: string[]) => add(months.map((ym) => rec[`${who}|${ym}`]).filter((x): x is PeriodRecord => !!x))
 const quarterMonths = (y: number, q: number) => [1, 2, 3].map((m) => `${y}-${String((q - 1) * 3 + m).padStart(2, '0')}`)
 const yearMonths = (y: number) => [1, 2, 3, 4].flatMap((q) => quarterMonths(y, q))
+
+/** Contribution profit, over the months whose ad spend and Alaan spend are both in. */
+const profitOf = (p: PeriodRecord) => (p.profitIn ? p.profit : null)
 
 /** A figure, how it prints, and which direction is better (0 = neither). */
 type Figure = { label: string; of: (p: PeriodRecord) => number | null; show: (v: number) => string; better: 1 | 0 | -1; only?: 'agency' | 'other' }
@@ -440,12 +519,12 @@ const FIGURES: Figure[] = [
   { label: 'Cars inspected', of: (p) => p.cars, show: int, better: 1 },
   { label: 'Conversion rate', of: (p) => per(p.cust, p.inq), show: (v) => `${(v * 100).toFixed(1)}%`, better: 1 },
   { label: 'Revenue', of: (p) => p.revenue, show: aed, better: 1 },
-  { label: 'Cost per lead', of: (p) => (p.spend ? per(p.spend, p.paidInq) : null), show: aed, better: -1 },
-  { label: 'CAC', of: (p) => (p.spend ? per(p.spend, p.paidCust) : null), show: aed, better: -1 },
-  { label: 'ROAS', of: (p) => per(p.adRevenue, p.spend), show: (v) => `${v.toFixed(2)}x`, better: 1 },
-  { label: 'ROAS incl. agency', of: (p) => per(p.adRevenue, p.spend + p.agency), show: (v) => `${v.toFixed(2)}x`, better: 1, only: 'agency' },
+  { label: 'Cost per lead', of: (p) => (p.adCounted ? per(p.adCounted, p.paidInq) : null), show: aed, better: -1 },
+  { label: 'CAC', of: (p) => (p.adCounted ? per(p.adCounted, p.paidCust) : null), show: aed, better: -1 },
+  { label: 'ROAS', of: (p) => per(p.adRevenue, p.adCounted), show: (v) => `${v.toFixed(2)}x`, better: 1 },
+  { label: 'ROAS incl. agency', of: (p) => (p.adCounted ? per(p.adRevenue, p.adCounted + p.feeCounted) : null), show: (v) => `${v.toFixed(2)}x`, better: 1, only: 'agency' },
   { label: 'Average per car', of: (p) => per(p.revenue, p.cars), show: aed, better: 1 },
-  { label: 'Contribution profit', of: contribution, show: aed, better: 1 },
+  { label: 'Contribution profit', of: profitOf, show: aed, better: 1 },
 ]
 const figuresFor = (who: ReportWho, cols: PeriodRecord[]) => FIGURES.filter((f) => (f.only === 'agency' ? who === 'google' || who === 'all' || cols.some((c) => c.agency) : f.only === 'other' ? cols.some((c) => c.other) : true))
 const cell = (f: Figure, p: PeriodRecord) => {
@@ -464,7 +543,7 @@ function change(f: Figure, now: PeriodRecord, was: PeriodRecord): [string, RGB] 
   return [`${p > 0 ? '+' : ''}${p.toFixed(Math.abs(p) < 10 ? 1 : 0)}%`, color]
 }
 
-function headline(r: Report, who: ReportWho, now: PeriodRecord, was: PeriodRecord, wasLabel: string) {
+function headline(r: Report, who: ReportWho, now: PeriodRecord, was: PeriodRecord, wasLabel: string, ltv: Lifetime) {
   const groups: [string, string[]][] = [
     ['Financial summary', ['Revenue', 'Ad spend', 'Agency fee', 'Contribution profit']],
     ['Sales', ['Inquiries', 'Cars inspected', 'Conversion rate', 'Average per car']],
@@ -485,12 +564,39 @@ function headline(r: Report, who: ReportWho, now: PeriodRecord, was: PeriodRecor
         .roundedRect(x, r.y, w, 54, 5, 5, 'S')
       const v = cell(f, now)
       r.put(f.label, x + 8, r.y + 14, 7.5, false, GREY)
-      r.put(v, x + 8, r.y + 33, 14, true, f.label === 'Contribution profit' && v !== '-' ? (contribution(now) < 0 ? RED : GREEN) : INK)
+      r.put(v, x + 8, r.y + 33, 14, true, f.label === 'Contribution profit' && v !== '-' ? (now.profit < 0 ? RED : GREEN) : INK)
       const [diff, color] = change(f, now, was)
       r.put(empty(was) ? `No ${wasLabel} records` : diff === '-' ? `No change to ${wasLabel} to show` : `${diff} vs ${wasLabel}`, x + 8, r.y + 47, 7, true, empty(was) ? GREY : color)
     })
     r.y += 70
   }
+  r.put('CUSTOMER LIFETIME VALUE · ALL TIME', X, r.y, 8, true, GREY)
+  r.y += 8
+  const half = (INNER - 7) / 2
+  const boxes: [string, number | null, string][] = [
+    ['Revenue LTV', ltv.revenue, 'AOV x cars per customer'],
+    ['Contribution profit LTV', ltv.contribution, 'Contribution profit / car x cars per customer'],
+  ]
+  boxes.forEach(([label, v, note], i) => {
+    const x = X + i * (half + 7)
+    doc
+      .setDrawColor(...RULE)
+      .setLineWidth(0.8)
+      .roundedRect(x, r.y, half, 54, 5, 5, 'S')
+    r.put(label, x + 8, r.y + 14, 7.5, false, GREY)
+    r.put(aedOr(v), x + 8, r.y + 33, 14, true, v !== null && v < 0 ? RED : INK)
+    r.put(note, x + 8, r.y + 47, 7, false, GREY)
+  })
+  r.y += 70
+}
+
+/** Names the months left out of the cost and profit lines, when any are. */
+function leftOut(r: Report, rec: PeriodRecords, who: ReportWho, months: string[]) {
+  const out = months.filter((ym) => rec[`${who}|${ym}`] && !rec[`${who}|${ym}`].profitIn)
+  if (!out.length) return
+  const names = out.map((ym) => `${MONTHS[Number(ym.slice(5)) - 1]} ${ym.slice(0, 4)}`).join(', ')
+  r.note(`Contribution profit leaves out ${names}: the ad spend or Alaan spend for it is not recorded yet.`)
+  r.y += 8
 }
 
 function comparison(r: Report, who: ReportWho, title: string, heads: string[], cols: PeriodRecord[], vs?: { now: PeriodRecord; was: PeriodRecord; label: string }) {
@@ -523,11 +629,11 @@ function comparison(r: Report, who: ReportWho, title: string, heads: string[], c
 }
 
 function monthTrend(r: Report, list: PeriodRecord[], labels: string[], shadeLast?: number) {
-  const graphs: [string, (p: PeriodRecord) => number, RGB, boolean][] = [
+  const graphs: [string, (p: PeriodRecord) => number | null, RGB, boolean][] = [
     ['Inquiries per month', (p) => p.inq, TEAL, false],
     ['Cars per month', (p) => p.cars, GREEN, false],
     ['Revenue per month (AED)', (p) => p.revenue, GREEN, true],
-    ['Contribution profit per month (AED)', contribution, GREEN, true],
+    ['Contribution profit per month (AED)', profitOf, GREEN, true],
   ]
   for (const [title, f, color, money] of graphs) {
     r.put(title, r.X, r.y + 8, 10, true)
@@ -538,11 +644,11 @@ function monthTrend(r: Report, list: PeriodRecord[], labels: string[], shadeLast
 
 function yearTrend(r: Report, years: PeriodRecord[], labels: string[]) {
   const { doc, X, R } = r
-  const graphs: [string, (p: PeriodRecord) => number, (v: number) => string, RGB][] = [
+  const graphs: [string, (p: PeriodRecord) => number | null, (v: number) => string, RGB][] = [
     ['Inquiries per year', (p) => p.inq, int, TEAL],
     ['Cars per year', (p) => p.cars, int, GREEN],
     ['Revenue per year', (p) => p.revenue, aed, GREEN],
-    ['Contribution profit per year', contribution, aed, GREEN],
+    ['Contribution profit per year', profitOf, aed, GREEN],
   ]
   for (const [title, f, show, color] of graphs) {
     const v = years.map((p) => (empty(p) ? null : f(p)))
@@ -580,26 +686,29 @@ function contributionLines(r: Report, who: AdChannel, p: PeriodRecord) {
   r.y += 8
   r.section('How contribution profit is calculated')
   r.y += 14
-  r.line(`${label} revenue`, aed(p.revenue), 'bold')
-  r.line(`${label} ad spend`, less(p.spend), 'plain')
-  if (who === 'google' || p.agency) r.line('Agency fee', less(p.agency), 'plain')
-  if (p.other) r.line(`Other ${label} costs`, less(p.other), 'plain')
-  r.line('Fuel', less(p.fuel), 'plain')
-  r.line('Inspector commission', less(p.comm), 'plain')
-  r.line('Card processing', less(p.card), 'plain')
-  r.line('Salik / parking / field extras', less(p.extras), 'plain')
-  const c = contribution(p)
-  r.line('Contribution profit', aed(c), 'result', c < 0)
+  if (!p.profitIn) {
+    r.put('Waiting for the ad spend and Alaan spend of this period.', r.X, r.y, 9, false, GREY)
+    return
+  }
+  r.line(`${label} revenue`, aed(p.pRevenue), 'bold')
+  r.line(`${label} ad spend`, less(p.pSpend), 'plain')
+  if (who === 'google' || p.pAgency) r.line('Agency fee', less(p.pAgency), 'plain')
+  if (p.pOther) r.line(`Other ${label} costs`, less(p.pOther), 'plain')
+  r.line('Fuel', less(p.pFuel), 'plain')
+  r.line('Inspector commission', less(p.pComm), 'plain')
+  r.line('Card processing', less(p.pCard), 'plain')
+  r.line('Salik & parking', less(p.pSalik), 'plain')
+  r.line('Contribution profit', aed(p.profit), 'result', p.profit < 0)
 }
 
-const channelsTable = (r: Report, rec: Records, title: string, months: string[]) => {
+const channelsTable = (r: Report, rec: PeriodRecords, title: string, months: string[]) => {
   const cols = AD_CHANNELS.map((c) => gather(rec, c.key, months))
   comparison(r, 'all', title, [...AD_CHANNELS.map((c) => c.label), 'Total'], [...cols, gather(rec, 'all', months)])
 }
 const audience = (who: ReportWho) => (who === 'all' ? 'Google, TikTok and Meta' : who === 'google' ? 'Prepared for Baher' : 'Internal')
 
 /** `soFar`: " (so far, up to 19 Dec)" while the quarter is still running. */
-export function quarterReportPdf(who: ReportWho, year: number, quarter: number, rec: Records, soFar: string): Blob {
+export function quarterReportPdf(who: ReportWho, year: number, quarter: number, rec: PeriodRecords, ltv: Lifetime, soFar: string): Blob {
   const qs = [3, 2, 1, 0].map((back) => {
     const i = year * 4 + (quarter - 1) - back
     return { y: Math.floor(i / 4), q: (i % 4) + 1 }
@@ -610,8 +719,9 @@ export function quarterReportPdf(who: ReportWho, year: number, quarter: number, 
   const months = qs.flatMap((q) => quarterMonths(q.y, q.q))
   const own = quarterMonths(year, quarter)
   const r = startReport(`${titleOf(who)} Quarterly Report`, `Q${quarter} ${year} · ${MONTHS[(quarter - 1) * 3]} to ${MONTHS[quarter * 3 - 1]}${soFar}  ·  ${audience(who)}`)
-  headline(r, who, data[3], data[2], names[2])
+  headline(r, who, data[3], data[2], names[2], ltv)
   comparison(r, who, 'Last four quarters', names, data, { now: data[3], was: data[2], label: `${names[3]} vs ${names[2]}` })
+  leftOut(r, rec, who, months)
   r.newPage()
   r.section('Trend: last 12 months')
   r.put('This quarter is shaded.', r.X, r.y - 2, 8.5, false, GREY)
@@ -629,12 +739,13 @@ export function quarterReportPdf(who: ReportWho, year: number, quarter: number, 
   return r.done()
 }
 
-export function yearReportPdf(who: ReportWho, year: number, rec: Records, soFar: string): Blob {
+export function yearReportPdf(who: ReportWho, year: number, rec: PeriodRecords, ltv: Lifetime, soFar: string): Blob {
   const years = [3, 2, 1, 0].map((b) => year - b)
   const data = years.map((y) => gather(rec, who, yearMonths(y)))
   const r = startReport(`${titleOf(who)} Annual Report`, `${year}${soFar}  ·  ${audience(who)}`)
-  headline(r, who, data[3], data[2], String(year - 1))
+  headline(r, who, data[3], data[2], String(year - 1), ltv)
   comparison(r, who, 'Last four years', years.map(String), data, { now: data[3], was: data[2], label: `${year} vs ${year - 1}` })
+  leftOut(r, rec, who, years.flatMap(yearMonths))
   r.newPage()
   if (data.filter((d) => !empty(d)).length > 1) {
     r.section('Four-year trend')

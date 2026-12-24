@@ -6,7 +6,10 @@ import type { PaySettingRow } from '@/lib/payroll'
 import type { TravelLeg } from '@/lib/travel-legs-types'
 import { normCar, type InspectorCar } from '@/components/operating-costs/categories'
 import { readFuelPrices } from '@/lib/fuel-prices'
-import { CARD_FEE_RATE, FIELD_EXTRAS_PER_CAR } from './marketing-types'
+import { alaanByHalf, getAlaanHalves } from '@/lib/alaan'
+import { halfKey } from '@/lib/alaan-types'
+import { CARD_FEE_RATE } from './marketing-types'
+import { lineOfDay } from './marketing-halves'
 
 /**
  * Direct cost of one inspection for Marketing's contribution profit (client
@@ -20,10 +23,12 @@ import { CARD_FEE_RATE, FIELD_EXTRAS_PER_CAR } from './marketing-types'
  *   commission  = the primary (assigned) inspector's rate per car from Payroll's
  *                 settings in force that month; a trainee earns 0 (lib/payroll.ts).
  *   card fee    = 2.9 % of what was paid by card / online.
- *   field extras= AED 15 per car (Salik, parking).
+ *   salik       = the half month's Salik & parking from the Alaan statement,
+ *                 shared equally between the cars inspected in that half
+ *                 (lib/alaan.ts); null until that half's spend is typed in.
  *
- * The mockup's "inspection cost" is fuel + commission + card fee; field extras
- * are a separate line of the contribution breakdown. Every read degrades: no
+ * Inspection cost is all four. Each is rounded to whole dirhams per job, so every
+ * total on the page adds up to the dirham. Every read degrades: no
  * legs (034 not applied) → 90 km estimates; no cars → AED 0.40/km; pay settings
  * unreadable (029 missing) → no commission, as on Payroll.
  */
@@ -47,10 +52,11 @@ export interface JobCost {
   /** The inspector's pay role that month is trainee (no commission). */
   trainee: boolean
   cardFee: number
-  fieldExtras: number
+  /** Salik & parking, this car's share; null while the half's Alaan spend is missing. */
+  salik: number | null
   /** Fuel + commission — the mockup's "trip cost". */
   trip: number
-  /** Fuel + commission + card fee — the mockup's "inspection cost". */
+  /** Fuel + commission + card fee + Salik & parking. */
   inspection: number
 }
 
@@ -101,7 +107,14 @@ export async function getJobCosts(jobs: CostableJob[]): Promise<Map<string, JobC
   const out = new Map<string, JobCost>()
   if (!jobs.length) return out
   const dates = jobs.map((j) => j.date).sort()
-  const [legs, cars, settings, prices] = await Promise.all([readLegs(dates[0], dates[dates.length - 1]), readCars(), readPaySettings(), readFuelPrices()])
+  const [legs, cars, settings, prices, halves] = await Promise.all([
+    readLegs(dates[0], dates[dates.length - 1]),
+    readCars(),
+    readPaySettings(),
+    readFuelPrices(),
+    getAlaanHalves(dates[0].slice(0, 7), dates[dates.length - 1].slice(0, 7)),
+  ])
+  const alaan = alaanByHalf(halves)
 
   // The job month's pump price × the driver's car average (lib/fuel.ts).
   const carOf = new Map(cars.map((c) => [c.inspector_id, c]))
@@ -120,11 +133,13 @@ export async function getJobCosts(jobs: CostableJob[]): Promise<Map<string, JobC
     const estimated = own.length === 0
     const km = estimated ? FALLBACK_KM_PER_JOB : own.reduce((a, l) => a + Math.max(0, l.distance_km), 0)
     // Each leg at its driver's rate (a trainee who drove separately has their own car).
-    const fuel = estimated ? km * perKm(j.inspectorId, j.date) : own.reduce((a, l) => a + Math.max(0, l.distance_km) * perKm(l.inspector_id, l.work_date), 0)
+    const fuel = Math.round(estimated ? km * perKm(j.inspectorId, j.date) : own.reduce((a, l) => a + Math.max(0, l.distance_km) * perKm(l.inspector_id, l.work_date), 0))
     const s = j.inspectorId ? settingFor(settings, j.inspectorId, j.date.slice(0, 7)) : null
     const trainee = s?.pay_role === 'trainee'
-    const commission = !j.inspectorId || trainee ? 0 : (s?.commission_rate_aed ?? 0)
-    const cardFee = Math.max(0, j.cardPaid) * CARD_FEE_RATE
+    const commission = !j.inspectorId || trainee ? 0 : Math.round(s?.commission_rate_aed ?? 0)
+    const cardFee = Math.round(Math.max(0, j.cardPaid) * CARD_FEE_RATE)
+    const half = alaan.get(halfKey(j.date.slice(0, 7), lineOfDay(j.date)))
+    const salik = half?.recorded ? half.extrasPerCar : null
     out.set(j.id, {
       km: Math.round(km * 10) / 10,
       kmEstimated: estimated,
@@ -132,9 +147,9 @@ export async function getJobCosts(jobs: CostableJob[]): Promise<Map<string, JobC
       commission,
       trainee,
       cardFee,
-      fieldExtras: FIELD_EXTRAS_PER_CAR,
+      salik,
       trip: fuel + commission,
-      inspection: fuel + commission + cardFee,
+      inspection: fuel + commission + cardFee + (salik ?? 0),
     })
   }
   return out

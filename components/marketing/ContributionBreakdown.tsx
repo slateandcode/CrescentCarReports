@@ -1,15 +1,17 @@
 import type { ChannelMetrics } from '@/lib/marketing'
-import { CARD_FEE_RATE, FIELD_EXTRAS_PER_CAR } from '@/lib/marketing-types'
+import { CARD_FEE_RATE } from '@/lib/marketing-types'
 import { cn } from '@/lib/utils'
 import { Card, CardTitle, aed, num } from './ui'
 
 /**
  * "How {channel} contribution profit is calculated" (client mockup v456,
  * renderPaidChannelPerformance / g45MonthlyHtml): revenue, minus the channel's
- * marketing, minus direct inspection costs (fuel, commission, card processing),
- * minus field extras. Fixed salaries and overhead stay in P&L.
+ * marketing, minus direct inspection costs (fuel, commission, card processing and
+ * Salik & parking from the Alaan statement). Fixed salaries and overhead stay in P&L.
  */
-export function ContributionBreakdown({ m, label, google, showPay = true }: { m: ChannelMetrics; label: string; google: boolean; showPay?: boolean }) {
+export function ContributionBreakdown({ m: metrics, label, google, showPay = true }: { m: ChannelMetrics; label: string; google: boolean; showPay?: boolean }) {
+  // A quarter or year leaves out the months whose spend is missing: every line here is from the months that count.
+  const m = metrics.calc
   const per = (v: number) => (m.cars ? `${aed(v / m.cars)} average per car` : undefined)
   const sections: { title: string; rows: { label: string; sub?: string; value: number }[]; total?: { label: string; value: number } }[] = [
     {
@@ -33,15 +35,12 @@ export function ContributionBreakdown({ m, label, google, showPay = true }: { m:
         // Commission is pay — only the CEO sees it on its own line (v456); the manager sees it inside "Inspector pay & fuel".
         ...(showPay ? [{ label: 'Inspector commission', sub: per(m.commission) ?? 'Per car, from Payroll (trainees earn none)', value: m.commission }] : []),
         { label: 'Card processing', sub: `${(CARD_FEE_RATE * 100).toFixed(1)}% of card / online payments`, value: m.cardFees },
+        { label: 'Salik & parking', sub: 'From the Alaan statement', value: m.salik },
       ],
       total: { label: 'Total inspection costs', value: m.inspectionCost },
     },
-    {
-      title: 'Other direct costs',
-      rows: [{ label: 'Salik / parking / field extras', sub: `AED ${FIELD_EXTRAS_PER_CAR} × ${num(m.cars)} car${m.cars === 1 ? '' : 's'}`, value: m.fieldExtras }],
-    },
   ]
-  const result = m.contribution ?? 0
+  const result = metrics.contribution ?? 0
   return (
     <Card>
       <CardTitle title={`How ${label} contribution profit is calculated`} sub="Paid jobs from new customers this period, after marketing and direct job costs" />
@@ -73,12 +72,12 @@ export function ContributionBreakdown({ m, label, google, showPay = true }: { m:
         {/* The bottom line: no box, just the biggest figure on the card, green for profit, red for a loss. */}
         <div className="flex items-baseline justify-between gap-3 pt-3.5">
           <dt className="text-[14px] font-semibold text-text-primary">{label} contribution profit</dt>
-          <dd className={cn('text-[24px] font-semibold leading-tight tracking-tight tabular-nums', result < 0 ? 'text-fail' : 'text-chart-positive')}>{aed(m.contribution ?? 0)}</dd>
+          <dd className={cn('whitespace-nowrap text-[24px] font-semibold leading-tight tracking-tight tabular-nums', result < 0 ? 'text-fail' : 'text-chart-positive')}>{aed(result)}</dd>
         </div>
       </dl>
       <p className="mt-3 text-[11.5px] leading-snug text-text-secondary">
         CPL is ad spend ÷ inquiries, CAC ad spend ÷ paid-ad customers and ROAS paid-ad revenue ÷ ad spend{google ? ' (ROAS incl. agency adds the agency fee)' : ''}. Contribution profit
-        also deducts direct inspection and channel costs. Fixed salaries and general company overhead stay in Business → P&amp;L.
+        also deducts the direct inspection costs above. Fixed salaries and general company overhead stay in Business → P&amp;L.
       </p>
     </Card>
   )

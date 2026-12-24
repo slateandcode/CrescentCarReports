@@ -37,10 +37,10 @@ export function SpendCard({ channel, label, ym, line, spend, today, locked }: { 
     spend.amount === null ? (
       late > 0 ? (
         <span className="font-semibold text-fail">
-          Admin is {late} day{late === 1 ? '' : 's'} overdue. Profit leaves out ad spend.
+          Admin is {late} day{late === 1 ? '' : 's'} overdue. Profit stays blank until it is in.
         </span>
       ) : (
-        'Waiting for admin. Profit leaves out ad spend until it is in.'
+        'Waiting for admin. Profit stays blank until it is in.'
       )
     ) : !spend.typed ? (
       'From the bank charges recorded earlier'

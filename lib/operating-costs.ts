@@ -207,7 +207,7 @@ async function readCosts(end: string): Promise<OperatingCost[]> {
   return data.map(({ creator, ...c }) => ({ ...c, amount_aed: Number(c.amount_aed), created_by_name: creator?.full_name.trim().split(/\s+/)[0] ?? null }))
 }
 
-async function readCars(): Promise<InspectorCar[]> {
+export async function readCars(): Promise<InspectorCar[]> {
   if (IS_DEMO) return (await demo()).cars
   const supabase = await createClient()
   const { data, error } = await supabase.from('inspector_cars').select('*')
@@ -227,26 +227,28 @@ async function readFuelSpend(start: string | null, end: string): Promise<FuelCar
   return ((data as FuelCardSpend[]) ?? []).map((s) => ({ ...s, amount_aed: Number(s.amount_aed) }))
 }
 
-interface Profile {
+export interface Profile {
   id: string
   full_name: string
   role: string
   status: string
+  /** When they joined (ISO); absent in preview mode. */
+  created_at?: string
   /** The admin (Khalid, 031) — listed first. */
   is_manager?: boolean | null
 }
 
-async function readProfiles(): Promise<Profile[]> {
+export async function readProfiles(): Promise<Profile[]> {
   if (IS_DEMO) return (await demo()).inspectors.map((i) => ({ ...i, role: 'inspector', status: 'active', is_manager: i.id === 'demo-k' }))
   const supabase = await createClient()
-  const first = await supabase.from('inspector_profiles').select('id, full_name, role, status, is_manager')
+  const first = await supabase.from('inspector_profiles').select('id, full_name, role, status, created_at, is_manager')
   // Before migration 031 there's no is_manager column — read without it.
-  const { data, error } = first.error ? await supabase.from('inspector_profiles').select('id, full_name, role, status') : first
+  const { data, error } = first.error ? await supabase.from('inspector_profiles').select('id, full_name, role, status, created_at') : first
   check('Team', error)
   return (data as Profile[]) ?? []
 }
 
-interface InspectionRow {
+export interface InspectionRow {
   key: string
   inspector_id: string | null
   date: string
@@ -270,7 +272,7 @@ interface Inspections {
  * reports of the same car (lib/same-car.ts — the rule Home uses) share a key.
  * Developers' test reports never drive anywhere.
  */
-async function readInspections(start: string | null, end: string, developers: Set<string>): Promise<Inspections> {
+export async function readInspections(start: string | null, end: string, developers: Set<string>): Promise<Inspections> {
   type Raw = { id: string; inspector_id: string | null; vin: string | null; plate_number?: string | null; inspection_date: string; completed_at?: string | null; report_role?: string | null }
   const isTrainee = await getTraineeLookup()
   const toRows = (raw: Raw[]): Inspections => {
@@ -331,7 +333,7 @@ async function readInspections(start: string | null, end: string, developers: Se
  * straddle a month end counts in one month only, and a trainee's own report
  * never adds a car.
  */
-const carsIn = (rows: InspectionRow[], start: string | null, end: string) =>
+export const carsIn = (rows: InspectionRow[], start: string | null, end: string) =>
   new Set(rows.filter((r) => r.carDate !== null && inRange(r.carDate, start, end)).map((r) => r.key)).size
 /** The cars one person filed a report on (a trainee's own training reports included). */
 const distinctFiled = (rows: InspectionRow[]) => new Set(rows.map((r) => r.key)).size

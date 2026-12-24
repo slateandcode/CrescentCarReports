@@ -5,60 +5,79 @@ import { cn } from '@/lib/utils'
 
 export type JumpItem = { id: string; label: string; count?: number }
 
-/** Below the 65px app header — the sections' scroll-mt-32 (128px) clears both. */
+/** The sections' scroll-mt-32 (128px) clears the 65px app header and this row. */
 const BAND_TOP = 130
 
 /**
- * The Bookings page runs long on a phone (quick availability, the waiting
- * lanes, the team schedule, every booking). One sticky row of chips under the
- * page header jumps to each part; the chip of the part on screen stays lit as
- * you scroll. Only the parts this page rendered are passed in.
+ * A long page's parts, as one sticky row of chips under the page header. Tapping a
+ * chip scrolls to its part; the chip of the part on screen stays lit as you scroll.
+ * Only the parts the page rendered are passed in. `center`: centred on a laptop.
  */
-export function JumpBar({ items }: { items: JumpItem[] }) {
+export function JumpBar({ items, center = false }: { items: JumpItem[]; center?: boolean }) {
   const [active, setActive] = useState(items[0]?.id ?? '')
   // While a tapped jump scrolls, the sections it passes don't steal the highlight.
-  const lockUntil = useRef(0)
+  const locked = useRef(false)
+  const row = useRef<HTMLUListElement>(null)
   const ids = items.map((i) => i.id).join(',')
 
   useEffect(() => {
     const order = ids.split(',')
-    const els = order.map((id) => document.getElementById(id)).filter((el): el is HTMLElement => Boolean(el))
-    if (!els.length) return
-    const inBand = new Set<string>()
-    const io = new IntersectionObserver(
-      (entries) => {
-        for (const e of entries) {
-          if (e.isIntersecting) inBand.add(e.target.id)
-          else inBand.delete(e.target.id)
-        }
-        if (performance.now() < lockUntil.current) return
-        // The first part (in page order) crossing the band under the bar; in a gap, keep the last one.
-        const first = order.find((id) => inBand.has(id))
-        if (first) setActive(first)
-      },
-      { rootMargin: `-${BAND_TOP}px 0px -55% 0px` },
-    )
-    for (const el of els) io.observe(el)
-    return () => io.disconnect()
+    let frame = 0
+    const read = () => {
+      frame = 0
+      if (locked.current) return
+      let on = order[0]
+      for (const id of order) {
+        const el = document.getElementById(id)
+        if (el && el.getBoundingClientRect().top <= BAND_TOP + 8) on = id
+      }
+      // The last part may be too short to ever reach the row.
+      if (window.scrollY > 0 && window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) on = order[order.length - 1]
+      setActive(on)
+    }
+    const queue = () => {
+      frame ||= requestAnimationFrame(read)
+    }
+    queue()
+    window.addEventListener('scroll', queue, { passive: true })
+    window.addEventListener('resize', queue)
+    return () => {
+      window.removeEventListener('scroll', queue)
+      window.removeEventListener('resize', queue)
+      cancelAnimationFrame(frame)
+    }
   }, [ids])
 
-  // `at`: the tap's timestamp (same clock as performance.now()).
-  const jump = (id: string, at: number) => {
+  // Phones: keep the lit chip in view inside the row (never scrolls the page).
+  useEffect(() => {
+    const ul = row.current
+    const chip = ul?.querySelector<HTMLElement>('[aria-current]')
+    if (!ul || !chip || ul.scrollWidth <= ul.clientWidth) return
+    const [l, r] = [chip.offsetLeft - ul.offsetLeft, chip.offsetLeft - ul.offsetLeft + chip.offsetWidth]
+    if (l < ul.scrollLeft || r > ul.scrollLeft + ul.clientWidth) ul.scrollTo({ left: l - 16, behavior: 'smooth' })
+  }, [active])
+
+  const jump = (id: string) => {
     const el = document.getElementById(id)
     if (!el) return
     setActive(id)
-    lockUntil.current = at + 900
+    locked.current = true
+    const done = () => {
+      clearTimeout(timer)
+      window.removeEventListener('scrollend', done)
+      locked.current = false
+      setActive(id)
+    }
+    const timer = setTimeout(done, 2200)
+    window.addEventListener('scrollend', done, { once: true })
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
   }
 
   if (items.length < 2) return null
   return (
-    <nav
-      aria-label="Jump to"
-      className="no-print sticky top-0 z-20 md:top-[65px] -mx-4 border-b border-border bg-background/90 px-4 py-2 backdrop-blur sm:-mx-6 sm:px-6"
-    >
-      <ul className="flex gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <nav aria-label="Jump to" className="no-print sticky top-0 z-[25] -mx-4 border-b border-border bg-background px-4 py-2 sm:-mx-6 sm:px-6 md:top-[65px]">
+      <ul ref={row} className={cn('flex gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', center && 'lg:justify-center')}>
         {items.map((i) => {
           const on = i.id === active
           return (
@@ -68,7 +87,7 @@ export function JumpBar({ items }: { items: JumpItem[] }) {
                 aria-current={on ? 'location' : undefined}
                 onClick={(e) => {
                   e.preventDefault()
-                  jump(i.id, e.timeStamp)
+                  jump(i.id)
                 }}
                 className={cn(
                   'inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3.5 text-[13px] font-semibold transition-colors',

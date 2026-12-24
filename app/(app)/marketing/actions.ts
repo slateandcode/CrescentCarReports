@@ -14,7 +14,8 @@ import {
   getSpendHalves,
   isValidDay,
   type MonthReportData,
-  type PeriodRecord,
+  type Lifetime,
+  type PeriodRecords,
   type PhoneCheck,
 } from '@/lib/marketing'
 import {
@@ -364,14 +365,16 @@ export async function loadMonthReport(who: ReportWho, ym: string, view: MonthVie
   const chans: AdChannel[] = who === 'all' ? AD_CHANNELS.map((c) => c.key) : [who]
   const lines: HalfLine[] = view === 'mid' ? ['ads_1'] : view === 'h2' ? ['ads_2'] : ['ads_1', 'ads_2']
   if (chans.some((c) => lines.some((l) => data.halves.spend[c][l].amount === null))) return { ok: false, error: 'Enter the ad spend first.' }
+  if (data.halves[view].all.missing.alaan.length) return { ok: false, error: 'Enter the Alaan spend on Operating costs first.' }
   return { ok: true, data }
 }
 
-/** Monthly records for a quarterly (two years) or annual (four years) report. CEO only. */
-export async function loadPeriodReport(kind: 'quarter' | 'year', year: number): Promise<{ ok: true; records: Record<string, PeriodRecord> } | { ok: false; error: string }> {
+/** Monthly records for a quarterly (two years) or annual (four years) report, and lifetime value. CEO only. */
+export async function loadPeriodReport(who: ReportWho, kind: 'quarter' | 'year', year: number): Promise<{ ok: true; records: PeriodRecords; lifetime: Lifetime } | { ok: false; error: string }> {
   if (!isCeo(await getSessionUser())) return { ok: false, error: 'Only the CEO can download reports.' }
-  if (!Number.isInteger(year) || year < 2020 || year > 2100) return { ok: false, error: 'Unknown report.' }
-  return { ok: true, records: await getPeriodRecords(year - (kind === 'year' ? 3 : 1), year) }
+  if (!WHO.includes(who) || !Number.isInteger(year) || year < 2020 || year > 2100) return { ok: false, error: 'Unknown report.' }
+  const { records, lifetime } = await getPeriodRecords(year - (kind === 'year' ? 3 : 1), year)
+  return { ok: true, records, lifetime: lifetime[who] }
 }
 
 // ── Reopen a finalized month ─────────────────────────────────────────────────

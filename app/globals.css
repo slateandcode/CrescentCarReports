@@ -623,3 +623,55 @@
     print-color-adjust: exact !important;
   }
 }
+
+/* Marketing / P&L "What if" sliders: --p is where the thumb's centre sits. */
+.wi-range {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 30px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  --p: 0%;
+}
+.wi-range:focus-visible {
+  outline: 2px solid #9ca3af;
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+.wi-range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(to right, #6b7280 var(--p), rgba(128, 128, 128, 0.25) var(--p));
+}
+.wi-range::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(128, 128, 128, 0.25);
+}
+.wi-range::-moz-range-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: #6b7280;
+}
+.wi-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  margin-top: -10px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid #6b7280;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
+.wi-range::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid #6b7280;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+}
