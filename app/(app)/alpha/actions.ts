@@ -4,7 +4,10 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { IS_DEMO } from '@/lib/env'
 import { getSessionUser } from '@/lib/auth'
-import { ALPHA_STATUSES, B2B_ACCOUNTS, dubaiDay, getAlphaJobs, getCustomerJob, invoiceNumberTaken, isB2B, isDay, type AlphaInvoiceStatus, type B2BAccountId, type CustomerJobState } from '@/lib/alpha'
+import { ALPHA_STATUSES, B2B_ACCOUNTS, dubaiDay, getAlphaJobs, getCustomerJob, getInvoiceDoc, getNextInvoiceNumber, invoiceNumberTaken, isB2B, isDay, type AlphaInvoiceStatus, type CustomerJobState } from '@/lib/alpha'
+import { isCarType, isLocation, parsePrice } from '@/lib/b2b-prices'
+import { isMissingSchema } from '@/lib/supabase/fetch-all'
+import type { InvoiceDoc } from '@/components/alpha/InvoiceDocument'
 
 export interface AlphaResult {
   ok: boolean
@@ -26,109 +29,133 @@ async function demo() {
 const revalidateAlpha = () => revalidatePath('/alpha', 'layout')
 const uid = () => globalThis.crypto.randomUUID()
 
-export interface NewAlphaInvoice {
-  /** The B2B account billed (lib/b2b-accounts.ts). */
-  account: B2BAccountId
-  customerName: string
-  invoiceNumber: string
-  from: string
-  to: string
-  status: AlphaInvoiceStatus
-  /** Exactly the reports shown in the preview — what you see is what's billed. */
-  reportIds: string[]
-  description?: string
-  rate: number
+const NEEDS_056 = 'This needs the database update first.'
+const FAILED = 'That didn’t save. Check your connection and try again.'
+
+/** One client's price list. Only the prices sent change; inspections already invoiced keep their invoice's price. */
+export async function saveB2BPrices(accountId: string, changes: { location: string; type: string; price: number }[]): Promise<AlphaResult> {
+  const session = await requireAdminSession()
+  if (!session) return { ok: false, error: 'Only admins can change prices.' }
+  if (!isB2B(accountId)) return { ok: false, error: 'Pick the client.' }
+  if (!Array.isArray(changes) || !changes.length || changes.length > 50) return { ok: false, error: 'There is nothing to save.' }
+  const now = new Date().toISOString()
+  const rows = []
+  for (const c of changes) {
+    const price = parsePrice(String(c?.price ?? ''))
+    if (!isLocation(c?.location) || !isCarType(c?.type) || price === null) return { ok: false, error: 'Every price must be more than AED 0.' }
+    rows.push({ account: accountId, location: c.location, car_type: c.type, price_aed: price, updated_at: now, updated_by: session.id })
+  }
+  if (IS_DEMO) return { ok: false, error: 'Prices can’t be saved in the demo.' }
+  const supabase = await createClient()
+  const { error } = await supabase.from('b2b_prices').upsert(rows, { onConflict: 'account,location,car_type' })
+  if (error) return { ok: false, error: isMissingSchema(error) ? NEEDS_056 : FAILED }
+  revalidateAlpha()
+  return { ok: true }
 }
 
-export async function createAlphaInvoice(input: NewAlphaInvoice): Promise<AlphaResult> {
+export interface B2BInspectionEdit {
+  reportId: string
+  /** As written on the invoice; the report keeps its own. */
+  vehicle: string
+  location: string | null
+  carType: string
+  /** Typed by hand for this inspection, or null for the client's list price. */
+  price: number | null
+}
+
+/** One inspection not invoiced yet: its car, location, type and price. */
+export async function saveB2BInspection(accountId: string, edit: B2BInspectionEdit): Promise<AlphaResult> {
   const session = await requireAdminSession()
-  if (!session) return { ok: false, error: 'Only admins can create invoices.' }
+  if (!session) return { ok: false, error: 'Only admins can change inspections.' }
+  if (!isB2B(accountId) || typeof edit?.reportId !== 'string') return { ok: false, error: 'That inspection wasn’t found.' }
+  const vehicle = String(edit.vehicle ?? '').trim().slice(0, 160)
+  if (!vehicle) return { ok: false, error: 'Enter the car.' }
+  if (edit.location !== null && !isLocation(edit.location)) return { ok: false, error: 'Pick a location.' }
+  if (!isCarType(edit.carType)) return { ok: false, error: 'Pick the type of car.' }
+  const price = edit.price === null ? null : parsePrice(String(edit.price))
+  if (edit.price !== null && price === null) return { ok: false, error: 'The price must be more than AED 0.' }
+  if (IS_DEMO) return { ok: false, error: 'Inspections can’t be changed in the demo.' }
 
-  if (!isB2B(input.account)) return { ok: false, error: 'Pick the account to bill.' }
-  const account = B2B_ACCOUNTS[input.account]
-  const invoiceNumber = (input.invoiceNumber ?? '').trim()
-  if (!invoiceNumber || invoiceNumber.length > 40 || !/^[\w\-/. ]+$/.test(invoiceNumber)) return { ok: false, error: 'Enter an invoice number (letters, digits, - / .).' }
-  const customerName = (input.customerName ?? '').trim().slice(0, 120) || account.customerName
-  if (!isDay(input.from) || !isDay(input.to)) return { ok: false, error: 'Pick the From and To dates.' }
-  if (input.to < input.from) return { ok: false, error: 'The To date is before the From date.' }
-  if (!ALPHA_STATUSES.includes(input.status)) return { ok: false, error: 'Pick a status.' }
-  const rate = Math.round(Number(input.rate) * 100) / 100
-  if (!Number.isFinite(rate) || rate <= 0 || rate > 100_000) return { ok: false, error: 'Enter the rate per inspection in AED.' }
-  const ids = [...new Set(Array.isArray(input.reportIds) ? input.reportIds.filter((x) => typeof x === 'string') : [])]
-  if (!ids.length) return { ok: false, error: 'There are no uninvoiced inspections to put on this invoice.' }
-  if (ids.length > 1000) return { ok: false, error: 'Too many inspections for one invoice.' }
-  const description = input.description?.trim().slice(0, 300) || null
-
-  // Re-check against the live data: every report must still be a billable,
-  // uninvoiced job of THIS account (not a training duplicate, not already on an invoice).
-  let open: Set<string>
-  let taken: boolean
-  try {
-    open = new Set((await getAlphaJobs(account.id)).filter((j) => !j.invoiceId).map((j) => j.reportId))
-    taken = await invoiceNumberTaken(invoiceNumber)
-  } catch {
-    // The reads throw on a real failure (lib/alpha.ts) — report it here instead of crashing the dialog.
-    return { ok: false, error: 'Could not check the inspections. Try again.' }
-  }
-  if (ids.some((id) => !open.has(id))) return { ok: false, error: 'Some of these inspections were just invoiced elsewhere. Close and reopen to refresh.' }
-  if (taken) return { ok: false, error: `${invoiceNumber} is already used. Pick another number.` }
-
-  const issuedOn = dubaiDay()
-  let id: string
-  if (IS_DEMO) {
-    const s = await demo()
-    id = uid()
-    const now = new Date().toISOString()
-    s.invoices.unshift({
-      id,
-      invoice_number: invoiceNumber,
-      customer_name: customerName,
-      kind: account.id,
-      period_from: input.from,
-      period_to: input.to,
-      issued_on: issuedOn,
-      status: input.status,
-      description,
-      rate_aed: rate,
-      total_aed: Math.round(rate * ids.length * 100) / 100,
-      paid_at: input.status === 'paid' ? now : null,
-      created_by: session.id,
-      created_at: now,
-    })
-    for (const reportId of ids) s.items.push({ id: uid(), invoice_id: id, report_id: reportId, amount_aed: rate })
-  } else {
-    const supabase = await createClient()
-    // One transaction (migration 027): the unique report_id makes a race with
-    // another admin fail the whole invoice instead of billing a car twice.
-    const { data, error } = await supabase.rpc('create_alpha_invoice', {
-      p_invoice_number: invoiceNumber,
-      p_customer_name: customerName,
-      p_period_from: input.from,
-      p_period_to: input.to,
-      p_issued_on: issuedOn,
-      p_status: input.status,
-      p_description: description,
-      p_rate: rate,
-      p_report_ids: ids,
-      // Migration 050: one RPC for every B2B account (it checks report_brand = p_kind and writes kind).
-      // Alpha leaves it out, so Alpha invoicing works whether or not 050 has been applied yet.
-      ...(account.id === 'alpha' ? {} : { p_kind: account.id }),
-    })
-    if (error || !data) {
-      if (error?.code === '23505') {
-        return error.message.includes('invoice_number')
-          ? { ok: false, error: `${invoiceNumber} is already used. Pick another number.` }
-          : { ok: false, error: 'Some of these inspections were just invoiced elsewhere. Close and reopen to refresh.' }
-      }
-      if (error?.message?.includes('INVALID_REPORTS')) return { ok: false, error: `Some of these reports are no longer completed ${account.name} inspections. Refresh and try again.` }
-      // The database hasn't had migration 050 yet (no p_kind / kind check): say so instead of a generic failure.
-      if (error?.code === 'PGRST202' || error?.message?.includes('alpha_invoices_kind_check')) return { ok: false, error: `${account.name} invoices need the database update first.` }
-      return { ok: false, error: 'Could not create the invoice. Try again.' }
-    }
-    id = data as string
-  }
+  const job = await getAlphaJobs(accountId)
+    .then((jobs) => jobs.find((j) => j.reportId === edit.reportId))
+    .catch(() => null)
+  if (job === null) return { ok: false, error: FAILED }
+  if (!job) return { ok: false, error: 'That inspection wasn’t found.' }
+  if (job.invoiceId) return { ok: false, error: `${job.reference} is already on an invoice.` }
+  const supabase = await createClient()
+  const { error } = await supabase.from('b2b_inspections').upsert({
+    report_id: edit.reportId,
+    vehicle,
+    location: edit.location,
+    car_type: edit.carType,
+    price_aed: price,
+    updated_at: new Date().toISOString(),
+    updated_by: session.id,
+  })
+  if (error) return { ok: false, error: isMissingSchema(error) ? NEEDS_056 : FAILED }
   revalidateAlpha()
-  return { ok: true, id }
+  return { ok: true }
+}
+
+/**
+ * The invoice for one half of a month: every inspection in it that is not
+ * invoiced yet, each at the price it has now. `expected` is what the page
+ * showed; if anything changed meanwhile, nothing is created.
+ */
+export async function createB2BInvoice(input: { account: string; from: string; to: string; expected: { reportId: string; price: number }[] }): Promise<AlphaResult & { doc?: InvoiceDoc }> {
+  if (!(await requireAdminSession())) return { ok: false, error: 'Only admins can create invoices.' }
+  if (!isB2B(input?.account)) return { ok: false, error: 'Pick the client to bill.' }
+  const account = B2B_ACCOUNTS[input.account]
+  const { from, to } = input
+  if (!isDay(from) || !isDay(to) || to < from) return { ok: false, error: 'Pick 1–14 or the second half of the month.' }
+  if (IS_DEMO) return { ok: false, error: 'Invoices can’t be created in the demo.' }
+
+  const jobs = await getAlphaJobs(account.id)
+    .then((all) => all.filter((j) => !j.invoiceId && j.date >= from && j.date <= to).sort((a, b) => a.date.localeCompare(b.date) || a.reference.localeCompare(b.reference)))
+    .catch(() => null)
+  if (!jobs) return { ok: false, error: 'Could not check the inspections. Try again.' }
+  if (!jobs.length) return { ok: false, error: 'Every inspection here is already invoiced.' }
+  const missing = jobs.filter((j) => j.price === null || !j.location)
+  if (missing.length) return { ok: false, error: `Enter the location and price for ${missing.map((j) => j.reference).slice(0, 3).join(', ')}${missing.length > 3 ? '…' : ''} first.` }
+  const shown = new Map((Array.isArray(input.expected) ? input.expected : []).map((e) => [e.reportId, e.price]))
+  if (shown.size !== jobs.length || jobs.some((j) => shown.get(j.reportId) !== j.price)) {
+    revalidateAlpha()
+    return { ok: false, error: 'These inspections changed since the page opened. Check them, then generate again.' }
+  }
+
+  const supabase = await createClient()
+  const items = jobs.map((j) => ({ report_id: j.reportId, amount: j.price, vehicle: j.vehicle, location: j.location, car_type: j.carType }))
+  // Two invoices made at the same moment want the same number: the second takes the next one.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const number = await getNextInvoiceNumber().catch(() => null)
+    if (!number) return { ok: false, error: 'Could not check the invoice numbers. Try again.' }
+    const { data, error } = await supabase.rpc('create_b2b_invoice', {
+      p_kind: account.id,
+      p_invoice_number: number,
+      p_customer_name: account.customerName,
+      p_period_from: from,
+      p_period_to: to,
+      p_issued_on: dubaiDay(),
+      p_items: items,
+    })
+    if (!error && data) {
+      revalidateAlpha()
+      const made = await getInvoiceDoc(data as string).catch(() => null)
+      return { ok: true, id: data as string, doc: made?.doc }
+    }
+    if (error?.code === '23505' && error.message.includes('invoice_number')) continue
+    if (error?.code === '23505') return { ok: false, error: 'Some of these inspections were just invoiced elsewhere. Refresh and try again.' }
+    if (error?.message?.includes('INVALID_REPORTS')) return { ok: false, error: `Some of these are no longer completed ${account.name} inspections. Refresh and try again.` }
+    return { ok: false, error: isMissingSchema(error) || error?.code === 'PGRST202' ? NEEDS_056 : 'Could not create the invoice. Try again.' }
+  }
+  return { ok: false, error: 'Could not take the next invoice number. Try again.' }
+}
+
+/** The printed sheet of an invoice, to open it again. */
+export async function openInvoice(id: string): Promise<{ ok: true; doc: InvoiceDoc } | { ok: false; error: string }> {
+  if (!(await requireAdminSession())) return { ok: false, error: 'Only admins can open invoices.' }
+  const d = await getInvoiceDoc(String(id)).catch(() => null)
+  return d ? { ok: true, doc: d.doc } : { ok: false, error: 'Could not open the invoice. Try again.' }
 }
 
 export interface NewCustomerInvoice {

@@ -1,7 +1,7 @@
 import { assertRead, fetchAll } from '@/lib/supabase/fetch-all'
 import { createClient } from '@/lib/supabase/server'
 import { IS_DEMO } from '@/lib/env'
-import { getInvoicedAmounts } from './alpha'
+import { getB2BPrices, getInvoicedAmounts } from './alpha'
 import { B2B_ACCOUNTS, isB2B } from './b2b-accounts'
 import { JOB_TYPE_LABELS, areaOf, hmToMinutes, isExpiredHold, jobTypeOf, type Booking } from './booking-types'
 import { DEFAULT_AED_PER_KM, FALLBACK_KM_PER_JOB, type FuelDay } from './fuel'
@@ -92,10 +92,11 @@ export async function getJobs(range: { start: string | null; end: string; floor?
   const start = range.start ?? `${range.floor ?? '2020-01'}-01`
   const last = shift(range.end, -1)
   const fromYm = start.slice(0, 7)
-  const [world, bookings, invoiced] = await Promise.all([
+  const [world, bookings, invoiced, b2b] = await Promise.all([
     getLedCars(fromYm, last.slice(0, 7) < fromYm ? fromYm : last.slice(0, 7)),
     readBookings(shift(start, -SLACK_DAYS), shift(last, SLACK_DAYS)),
     getInvoicedAmounts(),
+    getB2BPrices(),
   ])
   const nameOf = (id: string | null) => (id ? first(world.names.get(id) ?? 'Former staff') : 'Unassigned')
 
@@ -134,7 +135,7 @@ export async function getJobs(range: { start: string | null; end: string; floor?
       source: account ?? own?.source ?? 'other',
       pkg: account ? B2B_ACCOUNTS[account].name : (own?.pkg ?? c.pkg),
       status: 'done',
-      price: account ? (billed ?? B2B_ACCOUNTS[account].rate) : b ? priceOf(b) : (billed ?? null),
+      price: account ? (billed ?? b2b.byReport.get(c.reportId) ?? B2B_ACCOUNTS[account].rate) : b ? priceOf(b) : (billed ?? null),
       pay: account ? 'Invoice' : (own?.pay ?? (billed !== undefined ? 'Invoice' : 'No price recorded')),
       commission: c.commission,
       riderIds: c.riderIds,
@@ -157,7 +158,7 @@ export async function getJobs(range: { start: string | null; end: string; floor?
       inspectorId: id,
       inspector: nameOf(id),
       status,
-      price: priceOf(b) || (isB2B(b.customer_source) ? B2B_ACCOUNTS[b.customer_source].rate : 0),
+      price: priceOf(b) || (isB2B(b.customer_source) ? b2b.bookingPrice(b.customer_source, b.emirate || b.address) : 0),
       // Payroll pays for completed reports: a job marked complete without one earned nothing.
       commission: status === 'upcoming' && id ? world.rateOf(id, b.inspection_date.slice(0, 7)) : 0,
       riderIds: [],

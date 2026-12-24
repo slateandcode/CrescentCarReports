@@ -48,7 +48,7 @@ const QUICK_ACTIONS: { href: string; label: string; icon: LucideIcon; tint: stri
   { href: '/marketing/inquiries', label: 'Log an inquiry', icon: MessageSquarePlus, tint: 'bg-chart-7/15 text-chart-7' },
   { href: '/cash', label: 'Cash', icon: Wallet, tint: 'bg-chart-positive/15 text-chart-positive' },
   { href: '/operating-costs', label: 'Add a cost', icon: Receipt, tint: 'bg-chart-5/15 text-chart-5', follows: true },
-  { href: '/alpha?generate=1', label: 'B2B invoice', icon: FileText, tint: 'bg-chart-2/15 text-chart-2' },
+  { href: '/alpha', label: 'B2B invoice', icon: FileText, tint: 'bg-chart-2/15 text-chart-2' },
   { href: '/pnl', label: 'Profit & loss', icon: BarChart3, tint: 'bg-chart-3/15 text-chart-3', follows: true },
 ]
 

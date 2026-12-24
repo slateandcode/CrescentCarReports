@@ -1,12 +1,10 @@
 /**
  * Alpha billing-cycle and date helpers. Pure and client-safe (no server
- * imports) so both lib/alpha.ts and the Generate-invoice dialog can use them.
+ * imports) so both lib/alpha.ts and the B2B page can use them.
  *
  * Billing cycle: an invoice dated the 1st covers the 15th → end of the previous
  * month; one dated the 15th covers the 1st → 14th of the same month.
  */
-
-export const ALPHA_CUSTOMER_NAME = 'Alpha Worldwide'
 
 export type AlphaInvoiceStatus = 'draft' | 'sent' | 'paid'
 
@@ -25,7 +23,6 @@ export interface BillingCycle {
 
 export const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
 export const dubaiDay = (d: Date = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dubai' }).format(d)
 export const isDay = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`))
@@ -41,11 +38,6 @@ export function dayMonth(day: string): string {
   const [, m, d] = parts(day)
   return `${d} ${MONTH_SHORT[m - 1]}`
 }
-/** "Wed 15 Oct" */
-export function weekdayDayMonth(day: string): string {
-  const [y, m, d] = parts(day)
-  return `${WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]} ${d} ${MONTH_SHORT[m - 1]}`
-}
 /** "06 Oct 2026" */
 export function longDate(day: string): string {
   const [y, m, d] = parts(day)
@@ -58,12 +50,12 @@ export function rangeLabel(from: string, to: string): string {
   if (fy === ty && fm === tm) return fd === td ? `${fd} ${MONTH_SHORT[fm - 1]}` : `${fd}–${td} ${MONTH_SHORT[fm - 1]}`
   return `${dayMonth(from)}${fy === ty ? '' : ` ${fy}`} – ${dayMonth(to)}${fy === ty ? '' : ` ${ty}`}`
 }
-/** "1 to 14 October" — the default invoice description. */
-export function describeRange(from: string, to: string): string {
+/** "1–14 December 2026", "19 December 2026", or "28 Nov – 3 Dec 2026" across months. */
+export function periodLabel(from: string, to: string): string {
   const [fy, fm, fd] = parts(from)
   const [ty, tm, td] = parts(to)
-  if (fy === ty && fm === tm) return `${fd} to ${td} ${MONTHS_LONG[fm - 1]}`
-  return `${fd} ${MONTHS_LONG[fm - 1]} to ${td} ${MONTHS_LONG[tm - 1]}`
+  if (fy === ty && fm === tm) return `${fd === td ? fd : `${fd}–${td}`} ${MONTHS_LONG[fm - 1]} ${fy}`
+  return `${dayMonth(from)}${fy === ty ? '' : ` ${fy}`} – ${dayMonth(to)} ${ty}`
 }
 
 /** The period an invoice dated `invoiceDate` (a 1st or a 15th) covers. */
@@ -98,15 +90,3 @@ export function previousInvoiceDate(invoiceDate: string): string {
   const [py, pm] = prevMonth(y, m)
   return ymd(py, pm, 15)
 }
-
-/** The cycle the next invoice will cover, then the `count - 1` before it. */
-export function billingPresets(today: string, count = 6): BillingCycle[] {
-  const out: BillingCycle[] = []
-  let inv = nextInvoiceDate(today)
-  for (let i = 0; i < count; i++) {
-    out.push(cycleFor(inv))
-    inv = previousInvoiceDate(inv)
-  }
-  return out
-}
-

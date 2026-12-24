@@ -7,7 +7,7 @@ import { InvoiceDocument, type InvoiceDoc } from './InvoiceDocument'
 
 /** While the sheet is open, printing prints the sheet and nothing else (this @page beats the report's zero margin). */
 const PRINT_CSS =
-  '@media print{body>*:not(#invoice-overlay){display:none!important}#invoice-overlay{position:static!important;overflow:visible!important;background:#fff!important}.no-print{display:none!important}html,body{width:auto!important}@page{size:A4;margin:12mm}}'
+  '@media print{body>*:not(#invoice-overlay){display:none!important}#invoice-overlay{position:static!important;overflow:visible!important;background:#fff!important}.no-print{display:none!important}html,body{width:auto!important}:root,html,body{background:#fff!important;color-scheme:light!important}@page{size:A4;margin:12mm;background:#fff}}'
 
 /** 210mm at 96dpi: a phone shows the whole sheet scaled to its width. */
 const SHEET_PX = 794
@@ -78,7 +78,7 @@ export function InvoiceOverlay({ doc, onClose, bar }: { doc: InvoiceDoc; onClose
           Download PDF
         </button>
       </div>
-      <div className="flex justify-center py-2 sm:p-6">
+      <div className="flex justify-center py-2 sm:p-6 print:block print:p-0">
         <div style={{ zoom }} className="print:![zoom:1]">
           <InvoiceDocument doc={doc} />
         </div>

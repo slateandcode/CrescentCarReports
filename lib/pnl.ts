@@ -5,7 +5,7 @@ import { chartBuckets, getHomeOverview, parsePeriod, type HomeOverview, type Per
 import { cardPaidOf, getMarketingOverview, getSpend } from '@/lib/marketing'
 import { cardFeeOf, type AdChannel } from '@/lib/marketing-types'
 import { dubaiToday, getFixedCostLines, getOperatingCostTotals, getOperatingCostsByMonth, type FixedCostLine, type OperatingCostTotals } from '@/lib/operating-costs'
-import { B2B_ACCOUNTS, B2B_IDS, getAlphaOverview, getB2BJobs, getCustomerInvoiceLines, isB2B } from '@/lib/alpha'
+import { B2B_IDS, getB2BInvoices, getB2BJobs, getCustomerInvoiceLines, isB2B } from '@/lib/alpha'
 import { getCashData, sumAmount } from '@/lib/cash'
 import { getPayrollForecastBasis, getPayrollPartsByMonth, payrollPartsIn, type ForecastPerson, type PayParts } from '@/lib/payroll'
 import { jobSourceOf, type JobSource } from '@/lib/jobs-types'
@@ -25,8 +25,8 @@ import { CATEGORIES, type CostCategory } from '@/components/operating-costs/cate
  *    bookings, and bookings whose report is an Alpha job, are skipped because
  *    the Alpha job below already counts them.
  *  - B2B jobs (lib/alpha.ts getB2BJobs — Alpha and Cash & Cars): one per
- *    billable inspection, at its invoice's rate when invoiced, else the
- *    account's default rate; each account is its own revenue line.
+ *    billable inspection, at its invoice line's price when invoiced, else the
+ *    price on the B2B page (migration 056); each account is its own revenue line.
  *  - Single customer invoices (migration 039) on a report WITHOUT a booking, at
  *    the invoiced amount — the invoice is that job's price. A report with a
  *    booking is already counted through the booking above.
@@ -423,10 +423,9 @@ async function readRevenue(today: string): Promise<{ jobs: RevenueJob[]; receipt
   const [bookings, alphaJobs, batches, invoiced] = await Promise.all([
     readBookings(),
     getB2BJobs(),
-    Promise.all(B2B_IDS.map((a) => getAlphaOverview(a).then((o) => o.invoices))).then((l) => l.flat()),
+    getB2BInvoices(),
     getCustomerInvoiceLines(),
   ])
-  const rateOf = new Map(batches.map((i) => [i.id, i.rate_aed]))
   const alphaReports = new Set(alphaJobs.flatMap((j) => j.reportIds ?? [j.reportId]))
   const jobs: RevenueJob[] = []
   for (const b of bookings) {
@@ -436,9 +435,7 @@ async function readRevenue(today: string): Promise<{ jobs: RevenueJob[]; receipt
   }
   for (const j of alphaJobs) {
     if (j.date > today) continue
-    const fallback = B2B_ACCOUNTS[j.account].rate
-    const rate = j.invoiceId ? (rateOf.get(j.invoiceId) ?? fallback) : fallback
-    jobs.push({ date: j.date, amount: rate, pkg: j.account, source: j.account, fee: 0 })
+    jobs.push({ date: j.date, amount: j.amount, pkg: j.account, source: j.account, fee: 0 })
   }
   // A customer invoice prices a report that has no booking; one with a booking is counted above.
   const booked = new Set(bookings.filter((b) => b.report_id && b.booking_status !== 'cancelled').map((b) => b.report_id!))
@@ -450,9 +447,9 @@ async function readRevenue(today: string): Promise<{ jobs: RevenueJob[]; receipt
 
   const invoicePaidAt = new Map(invoiced.map((l) => [l.reportId, l.paidAt]))
   const receipts = bookings.flatMap((b) => bookingReceipts(b, alphaReports, invoicePaidAt))
-  // B2B batches, whole, on the day they were marked paid (an invoice is read once per account: count it once).
-  for (const i of new Map(batches.map((x) => [x.id, x])).values()) {
-    if (i.kind !== 'customer' && i.status === 'paid' && i.paid_at) receipts.push({ date: DUBAI_DAY.format(new Date(i.paid_at)), amount: Number(i.total_aed) })
+  // B2B batches, whole, on the day they were marked paid.
+  for (const i of batches) {
+    if (i.status === 'paid' && i.paid_at) receipts.push({ date: DUBAI_DAY.format(new Date(i.paid_at)), amount: Number(i.total_aed) })
   }
   for (const l of invoiced) {
     if (l.paidAt && !booked.has(l.reportId) && !alphaReports.has(l.reportId)) receipts.push({ date: DUBAI_DAY.format(new Date(l.paidAt)), amount: l.amount })

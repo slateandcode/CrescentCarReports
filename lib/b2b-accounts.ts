@@ -22,19 +22,20 @@ export interface B2BAccount {
   brand: ReportBrand
   /** Short name on screens: tabs, tags, revenue lines. */
   name: string
+  /** Its tab and headings on the B2B page. */
+  title: string
   /** Who the batch invoice is made out to. */
   customerName: string
   /**
-   * AED per inspection for new invoices and the uninvoiced estimates; each
-   * invoice stores its own rate. Alpha's is an open client question (EXPANSION_PLAN
-   * question 4); Cash & Cars is ASSUMED to match it until Fahad gives their rate.
+   * AED for a regular car until a price is typed on the B2B page (lib/b2b-prices.ts,
+   * migration 056); each invoice line stores its own.
    */
   rate: number
 }
 
 export const B2B_ACCOUNTS: Record<B2BAccountId, B2BAccount> = {
-  alpha: { id: 'alpha', brand: 'alpha', name: 'Alpha', customerName: 'Alpha Worldwide', rate: 399 },
-  cashandcars: { id: 'cashandcars', brand: 'cashandcars', name: 'Cash & Cars', customerName: 'Cash and Cars Auctions LLC', rate: 399 },
+  alpha: { id: 'alpha', brand: 'alpha', name: 'Alpha', title: 'Alpha Worldwide', customerName: 'Alpha Worldwide', rate: 399 },
+  cashandcars: { id: 'cashandcars', brand: 'cashandcars', name: 'Cash & Cars', title: 'Cash and Cars Auctions', customerName: 'Cash and Cars Auctions LLC', rate: 399 },
 }
 
 export const B2B_IDS: B2BAccountId[] = ['alpha', 'cashandcars']

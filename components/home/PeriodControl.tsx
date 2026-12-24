@@ -6,7 +6,7 @@ import { LinkPending, TopProgress } from '@/components/layout/LinkPending'
 import { useRouter } from 'next/navigation'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import type { Period, PeriodKind } from '@/lib/overview'
-import { periodHref as href } from '@/lib/period-href'
+import { monthHref, periodHref } from '@/lib/period-href'
 import { cn } from '@/lib/utils'
 import { useSlidingIndicator } from '@/components/ui/useSlidingIndicator'
 import { SteadyLabel } from '@/components/ui/SteadyLabel'
@@ -26,8 +26,9 @@ const isPlainClick = (e: MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlK
  * Period tabs + ‹ label › stepper; the label opens a picker. The URL is the
  * state. A tab click moves the pill at once (optimistic) while the page's new
  * numbers load, instead of the control sitting still until the server answers.
+ * `monthOnly` pages (B2B accounts) show just the ‹ month › stepper, linked by `?m=`.
  */
-export function PeriodControl({ period, basePath = '/dashboard' }: { period: Period; basePath?: string }) {
+export function PeriodControl({ period, basePath = '/dashboard', monthOnly = false }: { period: Period; basePath?: string; monthOnly?: boolean }) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
   // Snaps back to the URL's kind once the navigation settles (or fails).
@@ -44,11 +45,13 @@ export function PeriodControl({ period, basePath = '/dashboard' }: { period: Per
     })
   }
 
+  const href = (kind: PeriodKind, m: string, base: string) => (monthOnly ? monthHref(m, base) : periodHref(kind, m, base))
   const arrow = 'relative flex h-9 w-9 items-center justify-center rounded-[10px] transition-colors'
   return (
     <div className="flex flex-wrap items-center gap-3">
       {/* The new period's numbers are loading: say so at once (the pill already moved). */}
       {pending && <TopProgress />}
+      {!monthOnly && (
       <nav ref={root} aria-label="Period" className="group relative flex gap-0.5 rounded-xl bg-subtle p-1">
         <span
           ref={pill}
@@ -77,6 +80,7 @@ export function PeriodControl({ period, basePath = '/dashboard' }: { period: Per
           )
         })}
       </nav>
+      )}
 
       {period.kind !== 'all' && (
         <div className="flex items-center rounded-xl border border-border bg-card p-0.5">
@@ -90,7 +94,7 @@ export function PeriodControl({ period, basePath = '/dashboard' }: { period: Per
               <ChevronLeft size={16} />
             </span>
           )}
-          <PeriodPicker kind={period.kind} anchor={period.anchor} label={period.label} min={period.min} max={period.max} basePath={basePath} />
+          <PeriodPicker kind={period.kind} anchor={period.anchor} label={period.label} min={period.min} max={period.max} basePath={basePath} monthOnly={monthOnly} />
           {period.nextAnchor ? (
             <Link href={href(period.kind, period.nextAnchor, basePath)} aria-label="Next period" className={cn(arrow, 'text-text-secondary hover:bg-subtle hover:text-text-primary')}>
               <LinkPending />
