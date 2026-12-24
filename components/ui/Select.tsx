@@ -175,7 +175,7 @@ export function Select<T extends string>({
             style={place}
             // Keys typed while the pointer is over the list still drive it.
             onKeyDown={onKey}
-            className="z-[70] overflow-y-auto rounded-xl border border-border bg-card p-1 shadow-[0_12px_32px_rgba(0,0,0,0.22)] animate-scale-in"
+            className="z-[110] overflow-y-auto rounded-xl border border-border bg-card p-1 shadow-[0_12px_32px_rgba(0,0,0,0.22)] animate-scale-in"
           >
             {options.map((o, i) => {
               const selected = o.value === value

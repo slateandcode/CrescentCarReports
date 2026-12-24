@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { Pencil, Eye, ArrowLeftRight, ReceiptText, UserRound, CalendarDays } from 'lucide-react'
+import { Pencil, Eye, ArrowLeftRight, UserRound, CalendarDays } from 'lucide-react'
 import { format } from 'date-fns'
 import { getSessionUser } from '@/lib/auth'
 import type { InspectionReport } from '@/lib/report-types'
@@ -10,6 +10,7 @@ import { vehicleTitle } from '@/lib/report-utils'
 import { cn } from '@/lib/utils'
 import { ReportStatusBadge } from '@/components/ui/Badge'
 import { DeleteReportButton } from './DeleteReportButton'
+import { ReceiptButton } from './ReceiptButton'
 
 /**
  * A trainee report's row (v591: no Training page — the row opens "↔ Compare",
@@ -25,13 +26,16 @@ export interface TrainingCardInfo {
 // Each card's actions share its width (the trash stays an icon), so they line up card to card.
 const ACTION = 'h-10 min-w-0 flex-1 gap-1.5 whitespace-nowrap px-2 text-[13px]'
 
+/** What a receipt's amount starts at (client brief, 23 Dec 2026); anything not listed uses its package price. */
+const RECEIPT_PRICE: Partial<Record<InspectionReport['package_type'], number>> = { standard: 299, premium: 399, comprehensive: 599 }
+
 /** "12 Oct 2026" for a YYYY-MM-DD inspection date (no timezone drift). */
 const dayText = (day: string) => format(new Date(`${day}T12:00:00`), 'd MMM yyyy')
 
 /**
  * One report as a card in the Reports grid (client mockup v591: 3 per row on desktop,
  * 2 on tablets, 1 on phones) — plus what his card lacks: status, customer and plate,
- * and Edit / Preview / Invoice (or ↔ Compare on a trainee report) / delete.
+ * and Edit / Preview / Receipt (or ↔ Compare on a trainee report) / delete.
  */
 export async function ReportCard({
   report,
@@ -49,10 +53,10 @@ export async function ReportCard({
   // The inspection date (client mockup v320); a draft without one shows when it was last updated.
   const dated = Boolean(report.inspection_date && /^\d{4}-\d{2}-\d{2}$/.test(report.inspection_date))
   const when = dated ? dayText(report.inspection_date!) : report.updated_at ? `Updated ${format(new Date(report.updated_at), 'd MMM yyyy')}` : ''
-  // Client mockup v320 card: "Invoice" on a completed customer report (Alpha / Cash & Cars work is billed in the account's batch).
-  // CEO / manager only (the admin console); the session lookup is cached per request.
-  const invoiceable = report.status === 'completed' && !isB2B(report.report_brand) && !training && report.report_role !== 'training'
-  const canInvoice = invoiceable && (await getSessionUser())?.profile.role === 'admin'
+  // "Receipt" on a completed customer report (client, 23 Dec 2026: the customer has already paid, so never an invoice);
+  // Alpha / Cash & Cars work is billed on the account's invoice. CEO / manager only; the session lookup is cached per request.
+  const receiptable = report.status === 'completed' && !isB2B(report.report_brand) && !training && report.report_role !== 'training'
+  const canReceipt = receiptable && (await getSessionUser())?.profile.role === 'admin'
   // A reseller brand (Alpha, Cash & Cars) is the one tag worth a word: a list only ever holds one report type, so "Trainee" would repeat on every card.
   const resold = report.report_brand && report.report_brand !== 'crescent' && !training ? BRANDS[report.report_brand]?.name : null
   const who = [!training ? report.customer_name : null, report.plate_number].filter(Boolean)
@@ -120,11 +124,23 @@ export async function ReportCard({
               Compare
             </Link>
           ))}
-        {canInvoice && (
-          <Link href={`/alpha?generate=1&report=${encodeURIComponent(report.id)}`} className={cn('btn-secondary', ACTION)} aria-label={`Invoice ${report.report_reference}`}>
-            <ReceiptText size={15} className="shrink-0" />
-            Invoice
-          </Link>
+        {canReceipt && (
+          <ReceiptButton
+            className={ACTION}
+            report={{
+              reference: report.report_reference,
+              packageName: getPackage(report.package_type).name,
+              price: RECEIPT_PRICE[report.package_type] ?? getPackage(report.package_type).price,
+              date: dated ? report.inspection_date : null,
+              customer: report.customer_name,
+              phone: report.customer_phone,
+              email: report.customer_email,
+              car: vehicleTitle(report),
+              plate: report.plate_number,
+              vin: report.vin,
+              location: report.inspection_location,
+            }}
+          />
         )}
         {canDelete && <DeleteReportButton id={report.id} reference={report.report_reference} variant="icon" className="h-10 w-10 shrink-0" />}
       </div>

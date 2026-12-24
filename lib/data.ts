@@ -164,7 +164,7 @@ export async function getReports(filters: ReportFilters): Promise<InspectionRepo
   // which dominated the reports-page payload and load time. (Filters below still
   // query other columns server-side; they don't need to be selected.)
   const BASE_COLS =
-    'id, report_reference, status, package_type, report_brand, customer_name, plate_number, vehicle_make, vehicle_model, vehicle_year, inspector_id, inspection_date, created_at, updated_at'
+    'id, report_reference, status, package_type, report_brand, customer_name, customer_phone, customer_email, plate_number, vin, vehicle_make, vehicle_model, vehicle_year, inspector_id, inspection_date, inspection_location, created_at, updated_at'
   // Inspector names -> ids, once: the search matches who inspected, too.
   const nameIds = filters.search?.trim() ? await inspectorIdsByName(filters.search) : []
   const build = (withRoles: boolean) => {
