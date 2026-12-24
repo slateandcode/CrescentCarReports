@@ -8,9 +8,12 @@ import { cn } from '@/lib/utils'
 export function Logo({
   className,
   variant = 'dark',
+  sizes = '132px',
 }: {
   className?: string
   variant?: 'dark' | 'light'
+  /** Drawn wider than the app bar's 132px? Say so, or it loads a small image. */
+  sizes?: string
 }) {
   return (
     <span
@@ -24,7 +27,7 @@ export function Logo({
         src="/logo.png"
         alt="Crescent Car Check"
         fill
-        sizes="132px"
+        sizes={sizes}
         priority
         className="object-contain object-left"
       />

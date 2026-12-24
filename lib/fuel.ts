@@ -19,7 +19,8 @@ import type { FuelGrade, FuelPrice, InspectorCar } from '@/components/operating-
  *                      or recorded: a trip the inspector started on My Jobs
  *                      (lib/trips.ts), or the report's old Travel questions. A day with completed jobs and no legs (an
  *                      older one, or a place we can't locate) counts 90 km per
- *                      job, flagged "estimated"
+ *                      job, flagged "estimated", up to the end of 2026; from
+ *                      2027 such a day earns no fuel (NO_ESTIMATE_FROM)
  *   fuel allowance   = km × AED per km
  *
  * The estimate is per inspector-day, so a month that has no legs at all (before
@@ -41,6 +42,12 @@ import type { FuelGrade, FuelPrice, InspectorCar } from '@/components/operating-
  */
 
 export const FALLBACK_KM_PER_JOB = 90
+/**
+ * From this day there is no estimated km: a day with no route recorded earns no
+ * fuel (client brief, Dec 2026). Earlier days keep the 90 km per job their pay
+ * and costs were worked out on.
+ */
+export const NO_ESTIMATE_FROM = '2027-01-01'
 export const DEFAULT_AED_PER_KM = POLICY.fuelAedPerKm
 
 const round1 = (n: number) => Math.round(n * 10) / 10
@@ -137,6 +144,7 @@ export function fuelDays(legs: TravelLeg[], jobs: JobDay[], perKmOf: (inspectorI
   for (const [k, s] of byDay) {
     const [inspectorId, date] = k.split('|')
     const estimated = s.legs.length === 0
+    if (estimated && date >= NO_ESTIMATE_FROM) continue
     const km = estimated ? s.jobs * FALLBACK_KM_PER_JOB : round1(s.legs.reduce((a, l) => a + Math.max(0, l.distance_km), 0))
     out.push({
       inspectorId,
@@ -168,6 +176,7 @@ export interface FuelSummary {
   /** How the rate was set (FuelRate.basis) and its parts, for the "per km" note. */
   rateBasis: FuelRate['basis']
   pricePerLitre: number | null
+  grade: FuelGrade | null
   kmPerLitre: number | null
   /** km × AED per km, AED (each day at its own month's rate). */
   allowance: number
@@ -203,6 +212,7 @@ export function summariseFuel(days: FuelDay[], rate: FuelRate): FuelSummary {
     carLabel: rate.carLabel,
     rateBasis: rate.basis,
     pricePerLitre: rate.pricePerLitre,
+    grade: rate.grade,
     kmPerLitre: rate.kmPerLitre,
     allowance: round2(allowance),
   }

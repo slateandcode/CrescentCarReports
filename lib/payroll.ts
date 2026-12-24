@@ -234,6 +234,11 @@ export interface PayDay {
   /** "Ajman → Al Quoz → Fuel → JVC → Ajman" */
   chain: string
   legs: PayDayLeg[]
+  /** The day's odometer entry (My Jobs → Today's journey), when there is one: the Maps distance, both readings, and the km fuel is paid on. */
+  mapsKm?: number
+  odoStart?: number | null
+  odoEnd?: number | null
+  paidKm?: number
 }
 
 export interface PayMonth {
@@ -257,6 +262,8 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 const YM = /^\d{4}-(0[1-9]|1[0-2])$/
 
 export const dubaiToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dubai' }).format(new Date())
+/** The last calendar day of YYYY-MM, as YYYY-MM-DD. */
+export const lastDayOf = (ym: string) => `${ym}-${String(new Date(Date.UTC(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0)).getUTCDate()).padStart(2, '0')}`
 export const isYm = (s: unknown): s is string => typeof s === 'string' && YM.test(s)
 export const addYm = (ym: string, n: number) => {
   const i = Number(ym.slice(0, 4)) * 12 + Number(ym.slice(5, 7)) - 1 + n
@@ -845,7 +852,10 @@ export async function getPayslips(staff: string, rawMonth: string | undefined, o
   const fuel = fuelIndex(ctx, jobs)
   const { lines, cars } = monthLines(ctx, jobs, fuel, month)
   const picked = staff === 'all' ? lines.filter((l) => l.configured) : lines.filter((l) => l.id === staff)
-  return { month, label: monthLabel(month), slips: picked.map((line) => ({ line, cars: cars.get(line.id) ?? [] })) }
+  return { month, label: monthLabel(month), slips: picked.map((line) => {
+    const mine = cars.get(line.id) ?? []
+    return { line, cars: mine, ledger: ledgerOf(mine, fuel.get(`${line.id}|${month}`) ?? []) }
+  }) }
 }
 
 /** Net payable for one person and month — what "Mark paid" records. */
