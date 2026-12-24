@@ -81,7 +81,7 @@ function payOf(b: BookingRow): string {
   return b.paid_at || b.payment_status === 'paid' ? 'Paid by card' : 'Not paid yet'
 }
 
-type Base = Omit<JobRow, 'km' | 'fuel' | 'dayKm' | 'dayFuel' | 'dayJobs' | 'rate' | 'estimated' | 'chain' | 'rider' | 'net' | 'commission'> & { commission: number; riderIds: string[] }
+type Base = Omit<JobRow, 'km' | 'fuel' | 'dayKm' | 'dayFuel' | 'dayJobs' | 'rate' | 'estimated' | 'chain' | 'rider' | 'net' | 'commission'> & { commission: number }
 
 /**
  * Every job dated in [start, end) (YYYY-MM-DD, end exclusive; start null = all
@@ -138,6 +138,7 @@ export async function getJobs(range: { start: string | null; end: string; floor?
       pay: account ? 'Invoice' : (own?.pay ?? (billed !== undefined ? 'Invoice' : 'No price recorded')),
       commission: c.commission,
       riderIds: c.riderIds,
+      reported: true,
     }
   }
   for (const c of world.cars) jobs.push(fromCar(c))
@@ -160,6 +161,7 @@ export async function getJobs(range: { start: string | null; end: string; floor?
       // Payroll pays for completed reports: a job marked complete without one earned nothing.
       commission: status === 'upcoming' && id ? world.rateOf(id, b.inspection_date.slice(0, 7)) : 0,
       riderIds: [],
+      reported: false,
     })
   }
 
@@ -185,7 +187,7 @@ export async function getJobs(range: { start: string | null; end: string; floor?
   const showPay = opts.commission !== false
   return jobs
     .filter((j) => j.date >= start && j.date < range.end)
-    .map(({ riderIds, ...j }): JobRow => {
+    .map((j): JobRow => {
       const none = { km: 0, fuel: 0, dayKm: 0, dayFuel: 0, dayJobs: 0, rate: 0, estimated: false, chain: null, rider: null }
       const net = (commission: number, fuel: number) => (showPay ? round2((j.price ?? 0) - commission - fuel) : null)
       if (j.status === 'cancelled') return { ...j, ...none, commission: showPay ? 0 : null, net: showPay ? 0 : null }
@@ -198,7 +200,7 @@ export async function getJobs(range: { start: string | null; end: string; floor?
         return { ...j, ...none, km: FALLBACK_KM_PER_JOB, fuel, dayKm, dayFuel: round2(dayKm * rate), dayJobs: n, rate, estimated: true, commission: showPay ? commission : null, net: net(commission, fuel) }
       }
       const mine = share(j.inspectorId, j.date)
-      const rides = riderIds.flatMap((id) => {
+      const rides = j.riderIds.flatMap((id) => {
         const s = share(id, j.date)
         return s && s.km > 0 ? [{ name: nameOf(id), km: s.km, fuel: s.fuel }] : []
       })

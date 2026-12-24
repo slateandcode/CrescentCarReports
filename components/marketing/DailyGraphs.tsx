@@ -11,7 +11,7 @@ const BOTTOM = 26
 
 const money = (v: number) => `${Math.round(v) < 0 ? '−' : ''}AED ${Math.abs(Math.round(v)).toLocaleString('en-AE')}`
 
-function DailyGraph({ title, days, values, tone, unit, upto }: { title: string; days: string[]; values: number[]; tone: string; unit: [string, string] | 'money'; upto: number }) {
+export function DailyGraph({ title, days, values, tone, unit, upto }: { title: string; days: string[]; values: number[]; tone: string; unit: [string, string] | 'money'; upto: number }) {
   const box = useRef<HTMLDivElement>(null)
   const [w, setW] = useState(480)
   const [hover, setHover] = useState<number | null>(null)

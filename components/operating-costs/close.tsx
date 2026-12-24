@@ -21,6 +21,8 @@ export function closedAt(iso: string) {
 
 export interface CloseSummary {
   fuel: number
+  /** null = not shown (the admin). */
+  commission: number | null
   alaan: number
   other: number
   total: number
@@ -127,10 +129,11 @@ export function FinalizeBar({
                 {(
                   [
                     ['Fuel', summary.fuel],
+                    ['Commission', summary.commission],
                     ['Alaan (Salik + parking)', summary.alaan],
                     ['Other costs', summary.other],
                   ] as const
-                ).map(([label, v]) => (
+                ).filter(([, v]) => v !== null).map(([label, v]) => (
                   <div key={label} className="flex items-center justify-between px-3.5 py-2.5">
                     <dt className="text-text-secondary">{label}</dt>
                     <dd className="font-semibold tabular-nums text-text-primary">{aed(v)}</dd>

@@ -7,6 +7,9 @@ import { getSessionUser } from '@/lib/auth'
 import { isFinalized, setMonthClose } from '@/lib/month-close'
 import { captureCostsSnapshot } from '@/lib/operating-costs'
 import { syncCloseTasks } from '@/lib/tasks-db'
+import { alaanInHalves } from '@/lib/alaan'
+import { ALAAN_FIELDS, ALAAN_FROM, alaanOpen, type AlaanField } from '@/lib/alaan-types'
+import { dayLabel, dueDay, isMonth, type HalfLine } from '@/lib/marketing-halves'
 import { CATEGORY_KEYS, isFuelGrade, type AlaanKind, type CostCategory, type FuelGrade, type Recurrence } from '@/components/operating-costs/categories'
 
 export interface CostResult {
@@ -36,6 +39,9 @@ function revalidate() {
   revalidatePath('/payroll', 'layout')
   revalidatePath('/my-salary')
   revalidatePath('/pnl')
+  // A job's cost, and the Salik & parking share in Marketing's profit.
+  revalidatePath('/marketing', 'layout')
+  revalidatePath('/jobs')
   revalidatePath('/dashboard')
 }
 
@@ -324,6 +330,43 @@ export async function saveFuelPrice(month: string, grade: FuelGrade, aed: number
   return { ok: true }
 }
 
+/** From ALAAN_FROM on, a month's figure is its two halves added up by the database: never typed whole. */
+const BY_HALF = 'Alaan spend is entered for 1–15 and 16 to month end now, on Operating costs.'
+
+/**
+ * One inspector's Alaan spend for a half month (054), from the Alaan statement:
+ * only the figures passed are written, null = not typed yet. The CEO, or the
+ * admin from the To do list; once the half has finished, until the month is
+ * finalized. The database adds the halves up for Payroll and the P&L.
+ */
+export async function saveAlaanHalf(inspectorId: string, ym: string, line: HalfLine, values: Partial<Record<AlaanField, number | null>>): Promise<CostResult> {
+  if (!(await requireAdminSession())) return { ok: false, error: 'Only the CEO or Admin enters Alaan spend.' }
+  if (typeof inspectorId !== 'string' || !/^[0-9a-f-]{36}$/i.test(inspectorId)) return { ok: false, error: 'Inspector not found.' }
+  if (!isMonth(ym) || ym < ALAAN_FROM || (line !== 'ads_1' && line !== 'ads_2')) return { ok: false, error: 'Pick a half month.' }
+  if (!alaanOpen(ym, line, dubaiToday())) return { ok: false, error: `This half opens on ${dayLabel(dueDay(ym, line))}.` }
+  const row: Record<string, number | null> = {}
+  for (const { key } of ALAAN_FIELDS) {
+    const v = values?.[key]
+    if (v === undefined) continue
+    const n = v === null ? null : money(v)
+    if (n !== null && (!Number.isFinite(n) || n < 0 || n > 100_000)) return { ok: false, error: 'Enter the amounts in AED.' }
+    row[`${key}_aed`] = n
+  }
+  if (!Object.keys(row).length) return { ok: true }
+  const locked = await lockError([ym])
+  if (locked) return { ok: false, error: locked }
+  const supabase = await createClient()
+  const { error } = await supabase
+    .from('alaan_half_spend')
+    .upsert({ inspector_id: inspectorId, month: `${ym}-01`, half: line === 'ads_1' ? 1 : 2, ...row }, { onConflict: 'inspector_id,month,half' })
+  if (error) {
+    if (needsMigration(error) || error.code === 'PGRST205' || error.code === '42P01') return { ok: false, error: 'Alaan spend by half month needs the database update (054) first.' }
+    return { ok: false, error: dbLockError(error, [ym]) ?? (error.code === '23503' ? 'Inspector not found.' : 'Could not save the Alaan spend. Try again.') }
+  }
+  revalidate()
+  return { ok: true }
+}
+
 /**
  * Alaan petrol for one inspector and month; null clears the entry ("Not
  * entered" — nothing is recovered). A saved 0 is a real figure.
@@ -335,6 +378,7 @@ export async function saveFuelCardSpend(inspectorId: string, month: string, amou
   if (value !== null && (!Number.isFinite(value) || value < 0 || value > 100_000)) return { ok: false, error: 'Enter the amount in AED.' }
   const locked = await lockError([month.slice(0, 7)])
   if (locked) return { ok: false, error: locked }
+  if (await alaanInHalves(month.slice(0, 7))) return { ok: false, error: BY_HALF }
   if (IS_DEMO) {
     const s = await demo()
     s.spend = s.spend.filter((x) => !(x.inspector_id === inspectorId && x.month === month))
@@ -371,6 +415,7 @@ export async function saveAlaanExtra(inspectorId: string, month: string, kind: A
   if (value !== null && (!Number.isFinite(value) || value < 0 || value > 100_000)) return { ok: false, error: 'Enter the amount in AED.' }
   const locked = await lockError([month.slice(0, 7)])
   if (locked) return { ok: false, error: locked }
+  if (await alaanInHalves(month.slice(0, 7))) return { ok: false, error: BY_HALF }
   if (!IS_DEMO) {
     const supabase = await createClient()
     const { error } = await supabase.rpc('save_alaan_extra', { p_inspector: inspectorId, p_month: month, p_kind: kind, p_amount: value })

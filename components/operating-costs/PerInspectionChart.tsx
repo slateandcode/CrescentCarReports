@@ -12,12 +12,14 @@ export interface PerInspectionMonth {
   /** "January 2026" */
   long: string
   cars: number
-  /** Operating cost per inspection; null = no inspections / a future month. */
+  /** Inspection cost per car; null = no inspections / a future month. */
   perCar: number | null
-  /** The month's operating costs in total (AED). */
+  /** The month's inspection cost in total (AED). */
   total: number
   future: boolean
   highlight: boolean
+  /** Its Salik & parking isn't all in yet. */
+  alaanPending: boolean
   /** Per-inspection value of each group, with the categories inside it. */
   groups: { key: string; value: number; parts: { label: string; value: number }[] }[]
 }
@@ -33,8 +35,8 @@ const aed = (v: number) => `AED ${Math.round(v).toLocaleString('en-AE')}`
 const aed2 = (v: number) => `AED ${v.toLocaleString('en-AE', { maximumFractionDigits: v < 10 ? 2 : 0 })}`
 
 /**
- * "Operating cost per inspection", made readable: four groups instead of ten
- * categories, stacked heaviest at the bottom, the figure on top of every bar, and a hover (tap on phones) card
+ * "Cost per inspection": what each inspection costs to do (fuel, Salik &
+ * parking, commission; fixed costs aren't in it), always stacked in that order, the figure on top of every bar, and a hover (tap on phones) card
  * with the month's breakdown — each group, what it's made of, cars and the total.
  */
 export function PerInspectionChart({ months, groups, sub }: { months: PerInspectionMonth[]; groups: PerInspectionGroup[]; sub: string }) {
@@ -46,15 +48,12 @@ export function PerInspectionChart({ months, groups, sub }: { months: PerInspect
   const [picked, setPicked] = useState<string | null>(null)
   const shown = months.find((m) => m.month === (picked ?? latest)) ?? null
   const color = (k: string) => groups.find((g) => g.key === k)?.color ?? 'chart-4'
-  // Legend: the year's heaviest group first (per-inspection values summed over the months shown).
-  const yearWeight = (k: string) => known.reduce((a, m) => a + (m.groups.find((g) => g.key === k)?.value ?? 0) * m.cars, 0)
-  const legend = [...groups].sort((a, b) => yearWeight(b.key) - yearWeight(a.key))
 
   return (
     <section className="rounded-card-lg border border-border bg-card p-5 sm:p-[22px]">
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
         <div>
-          <h2 className="text-base font-semibold leading-tight text-text-primary">Operating cost per inspection</h2>
+          <h2 className="text-base font-semibold leading-tight text-text-primary">Cost per inspection</h2>
           <p className="mt-1 text-[12.5px] text-text-secondary">{sub}</p>
         </div>
         {avg !== null && (
@@ -67,7 +66,7 @@ export function PerInspectionChart({ months, groups, sub }: { months: PerInspect
       </div>
 
       <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5">
-        {legend.map((g) => (
+        {groups.map((g) => (
           <span key={g.key} className="flex items-center gap-1.5 text-[12px] text-text-secondary" title={g.sub}>
             <span className={cn('h-2.5 w-2.5 rounded-[3px]', BG[g.color])} />
             {g.label}
@@ -101,8 +100,7 @@ export function PerInspectionChart({ months, groups, sub }: { months: PerInspect
                     className={cn('flex w-full flex-col-reverse gap-px overflow-hidden rounded-md transition-opacity', shown && !on && 'opacity-45', on && 'ring-2 ring-text-primary/70')}
                     style={{ height: `${Math.max(m.perCar === null ? 0 : 3, h)}%` }}
                   >
-                    {/* Heaviest at the bottom: the stack grows upwards (flex-col-reverse), biggest first. */}
-                    {[...m.groups].sort((a, b) => b.value - a.value).map((g) =>
+                    {m.groups.map((g) =>
                       g.value > 0 ? <span key={g.key} className={BG[color(g.key)]} style={{ height: `${(g.value / (m.perCar || 1)) * 100}%`, minHeight: 2 }} /> : null,
                     )}
                   </span>
@@ -126,7 +124,6 @@ export function PerInspectionChart({ months, groups, sub }: { months: PerInspect
             <ul className="mt-3 space-y-2.5">
               {shown.groups
                 .filter((g) => g.value > 0)
-                .sort((a, b) => b.value - a.value)
                 .map((g) => {
                   const meta = groups.find((x) => x.key === g.key)
                   return (
@@ -148,6 +145,7 @@ export function PerInspectionChart({ months, groups, sub }: { months: PerInspect
                   )
                 })}
             </ul>
+            {shown.alaanPending && <p className="mt-3 text-[12px] text-text-secondary">Salik &amp; parking aren’t entered yet, so this will rise once they are.</p>}
             <p className="mt-3 text-[11px] text-text-muted">Hover or tap a bar to see another month.</p>
           </div>
         )}

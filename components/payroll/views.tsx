@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { ArrowDown, ChevronDown } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { ALAAN_FROM } from '@/lib/alaan-types'
 import { dubaiToday, type PayDay, type PayHistoryRow, type PayLine, type PayTotals } from '@/lib/payroll'
 import { BTN_SECONDARY } from '@/components/business/PageHeader'
 import { Adjustments, DASH, PaidBar, PaidPill, Signed, TD, TH, aed, aed0, paidDifference } from './parts'
@@ -510,7 +511,7 @@ export function PayFigures({
         <Fig label="Gross payroll" value={aed0(l.gross)} note="Salary + commission ± adjustments" />
         <Fig label="Business km" value={km(f.km)} note={distanceNote} />
         <Fig label="Justified business fuel" value={aed0(l.fuelCredit)} note={rateText(l)} />
-        {admin && !own ? (
+        {admin && !own && month < ALAAN_FROM ? (
           <AlaanEntryCells
             key={`${l.id}:${month}:${l.alaan ?? ''}`}
             inspectorId={l.id}
@@ -526,7 +527,7 @@ export function PayFigures({
               label="Alaan fuel spend"
               value={l.alaan === null ? 'Not entered' : aed0(l.alaan)}
               tone={l.alaan === null ? 'muted' : undefined}
-              note={l.alaan === null ? `The ${monthShort} card total isn’t in yet` : 'Fuel-card total'}
+              note={admin && !own ? 'Entered on Operating costs, for 1–15 and 16 to month end' : l.alaan === null ? `The ${monthShort} card total isn’t in yet` : 'Fuel-card total'}
             />
             <Fig
               label="Recover from salary"

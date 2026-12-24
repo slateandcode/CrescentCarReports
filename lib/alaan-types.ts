@@ -26,6 +26,8 @@ export interface AlaanHalf {
   /** YYYY-MM */
   ym: string
   line: HalfLine
+  /** Typed in halves. False for a month typed once, whole (before ALAAN_FROM). */
+  byHalf: boolean
   /** Everyone whose spend this half needs. */
   people: AlaanPerson[]
   /** Fuel is in for everyone / Salik and parking are in for everyone. */

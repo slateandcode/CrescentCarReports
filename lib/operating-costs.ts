@@ -505,11 +505,11 @@ export interface MonthBar {
   cars: number
 }
 
-export interface OperatingCostsPage {
-  totals: OperatingCostTotals
+/** The inspectors' fuel over a stretch of days, and the cars inspected in it. */
+export interface FuelView {
   cars: number
-  perInspection: number | null
-  fuelPerInspection: number | null
+  /** The day each of those cars was inspected. */
+  carDates: string[]
   fuel: {
     rows: FuelRow[]
     /** Σ allowance — the P&L's fuel line. */
@@ -519,7 +519,17 @@ export interface OperatingCostsPage {
     /** null when Alaan wasn't read (non-CEO). */
     alaan: number | null
     recover: number | null
+    /** Every inspector-day behind it. */
+    days: Pick<FuelDay, 'inspectorId' | 'date' | 'km' | 'allowance' | 'estimated'>[]
   }
+}
+
+export interface OperatingCostsPage extends FuelView {
+  totals: OperatingCostTotals
+  perInspection: number | null
+  fuelPerInspection: number | null
+  /** Asked for with `halves` (a month): 1–15 and 16–month end. Alaan isn't in them — lib/alaan.ts has it per half. */
+  halves: { mid: FuelView; h2: FuelView } | null
   ledger: LedgerRow[]
   bills: BillRow[]
   /** Salik & parking per inspector — same people and order as fuel.rows. */
@@ -539,30 +549,9 @@ export interface FuelPricesView {
   grades: { grade: FuelGrade; label: string; aed: number | null; fromMonth: string | null }[]
 }
 
-/**
- * The company view. `alaan`: read the Alaan card spend and the recovery — the
- * CEO only (the table is CEO-only in the database too).
- */
-export async function getOperatingCostsPage(range: { start: string | null; end: string; year: number }, opts: { alaan: boolean }): Promise<OperatingCostsPage> {
-  const { start, end, year } = range
-  const yearStart = `${year}-01-01`
-  const yearEnd = `${year + 1}-01-01`
-  const loadFrom = start === null ? null : [start, yearStart].sort()[0]
-  const loadTo = [end, yearEnd].sort()[1]
-  const [w, liveSpend] = await Promise.all([loadWorld(loadFrom, loadTo), opts.alaan ? readFuelSpend(start, end) : Promise.resolve(null)])
-  const { costs, cars, profiles, inspections } = w
-  // The month whose rate the cards show: the period's last, never past the current month.
-  const rateMonth = [monthOf(dayBefore(end)), dubaiToday().slice(0, 7)].sort()[0]
-  // A finalized month's Alaan spend is its snapshot's (locked anyway; frozen like the rest).
-  const spend =
-    liveSpend && w.frozen.size
-      ? [
-          ...liveSpend.filter((s) => !w.frozen.has(monthOf(s.month))),
-          ...[...w.frozen].flatMap(([ym, f]) => (inRange(`${ym}-01`, start === null ? null : `${monthOf(start)}-01`, end) ? f.fuelSpend : [])),
-        ]
-      : liveSpend
-
-  // ── Fuel, one card per inspector ──
+/** The inspectors' fuel and the cars inspected in [start, end), out of what's loaded. `spend`: the Alaan card spend, when the viewer may see it. */
+function fuelView(w: FuelWorld, spend: FuelCardSpend[] | null, start: string | null, end: string, rateMonth: string): FuelView {
+  const { cars, profiles, inspections } = w
   const inPeriod = inspections.rows.filter((i) => inRange(i.date, start, end))
   const periodDays = w.days.filter((d) => inRange(d.date, start, end))
   const carBy = new Map(cars.map((c) => [c.inspector_id, c]))
@@ -618,9 +607,42 @@ export async function getOperatingCostsPage(range: { start: string | null; end: 
   const estimatedKm = Math.round(periodDays.reduce((a, d) => a + (d.estimated ? d.km : 0), 0) * 10) / 10
   const alaan = spend ? round2(rows.reduce((a, r) => a + (r.alaan ?? 0), 0)) : null
   const recover = spend ? round2(rows.reduce((a, r) => a + (r.toRecover ?? 0), 0)) : null
+  const carDates = new Map(inspections.rows.filter((r) => r.carDate !== null && inRange(r.carDate, start, end)).map((r) => [r.key, r.carDate!]))
+  return {
+    cars: carDates.size,
+    carDates: [...carDates.values()],
+    fuel: { rows, credit, km, estimatedKm, alaan, recover, days: periodDays.map(({ inspectorId, date, km, allowance, estimated }) => ({ inspectorId, date, km, allowance, estimated })) },
+  }
+}
+
+/**
+ * The company view. `alaan`: read the Alaan card spend and the recovery — the
+ * CEO only (the table is CEO-only in the database too).
+ */
+export async function getOperatingCostsPage(range: { start: string | null; end: string; year: number }, opts: { alaan: boolean; halves?: boolean }): Promise<OperatingCostsPage> {
+  const { start, end, year } = range
+  const yearStart = `${year}-01-01`
+  const yearEnd = `${year + 1}-01-01`
+  const loadFrom = start === null ? null : [start, yearStart].sort()[0]
+  const loadTo = [end, yearEnd].sort()[1]
+  const [w, liveSpend] = await Promise.all([loadWorld(loadFrom, loadTo), opts.alaan ? readFuelSpend(start, end) : Promise.resolve(null)])
+  const { costs, inspections } = w
+  // The month whose rate the cards show: the period's last, never past the current month.
+  const rateMonth = [monthOf(dayBefore(end)), dubaiToday().slice(0, 7)].sort()[0]
+  // A finalized month's Alaan spend is its snapshot's (locked anyway; frozen like the rest).
+  const spend =
+    liveSpend && w.frozen.size
+      ? [
+          ...liveSpend.filter((s) => !w.frozen.has(monthOf(s.month))),
+          ...[...w.frozen].flatMap(([ym, f]) => (inRange(`${ym}-01`, start === null ? null : `${monthOf(start)}-01`, end) ? f.fuelSpend : [])),
+        ]
+      : liveSpend
+
+  const view = fuelView(w, spend, start, end, rateMonth)
+  const { rows, credit } = view.fuel
 
   const totals = frozenTotals(costs, w.days, w.frozen, start, end)
-  const carsInspected = carsIn(inspections.rows, start, end)
+  const carsInspected = view.cars
 
   // ── Ledger: each cost charged in the period, latest first ──
   const ledger: LedgerRow[] = costs
@@ -663,12 +685,13 @@ export async function getOperatingCostsPage(range: { start: string | null; end: 
     return { month, totals: frozenTotals(costs, w.days, w.frozen, s, e), cars: carsIn(inspections.rows, s, e) }
   })
 
+  const mid = start && `${monthOf(start)}-16`
   return {
+    ...view,
     totals,
-    cars: carsInspected,
+    halves: opts.halves && mid ? { mid: fuelView(w, null, start, mid, rateMonth), h2: fuelView(w, null, mid, end, rateMonth) } : null,
     perInspection: carsInspected > 0 && totals.total > 0 ? totals.total / carsInspected : null,
     fuelPerInspection: carsInspected > 0 ? credit / carsInspected : null,
-    fuel: { rows, credit, km, estimatedKm, alaan, recover },
     ledger,
     fuelPrices: {
       month: rateMonth,

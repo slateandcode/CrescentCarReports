@@ -1,20 +1,29 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { ArrowLeft, Lock, X } from 'lucide-react'
+import { ArrowLeft, Lock } from 'lucide-react'
 import { requireUser, type SessionUser } from '@/lib/auth'
 import { cn } from '@/lib/utils'
 import { IS_DEMO } from '@/lib/env'
 import { loadPeriod } from '@/lib/overview'
-import { dubaiToday, getAlaanExtrasFor, getFinalizedCostMonths, getFirstOperatingMonth, getOperatingCostsPage } from '@/lib/operating-costs'
+import { periodHref } from '@/lib/period-href'
+import { dubaiToday, getAlaanExtrasFor, getFinalizedCostMonths, getFirstOperatingMonth, getOperatingCostsPage, type FuelView } from '@/lib/operating-costs'
+import { getAlaanHalves } from '@/lib/alaan'
+import { ALAAN_FROM, type AlaanHalf } from '@/lib/alaan-types'
+import { getJobs } from '@/lib/jobs'
+import { dueDay, monthViewOf, viewDays, viewLong, viewShort, type HalfLine } from '@/lib/marketing-halves'
 import { getMonthClose, tooEarlyToFinalize } from '@/lib/month-close'
-import { getStaffMonth, getStaffRange } from '@/lib/payroll'
+import { getLedCars, getStaffMonth } from '@/lib/payroll'
 import { PeriodControl } from '@/components/home/PeriodControl'
 import { BTN_SECONDARY, PageHeader } from '@/components/business/PageHeader'
+import { JumpBar } from '@/components/bookings/v2/JumpBar'
+import { MonthTabs } from '@/components/marketing/MonthTabs'
 import { AddCostButton } from '@/components/operating-costs/forms'
 import { RecurringBills } from '@/components/operating-costs/bills'
-import { billOf, isAlaanCost } from '@/components/operating-costs/categories'
 import { Card, CardTitle, aed } from '@/components/marketing/ui'
-import { CostLedger, CostTiles, InspectorFuel, OwnAlaanCard, OwnCarCard, PerInspectionChart, WhereItGoes, alaanOf } from '@/components/operating-costs/sections'
+import { CostLedger, FUEL_COLS, FUEL_COLS_CEO, InspectorFuel, OwnAlaanCard, OwnCarCard, PerInspectionChart, WhereItGoes, alaanOf } from '@/components/operating-costs/sections'
+import { CostGraphs, CostHalves, CostSummary, MissingAlaan, type CostFigures } from '@/components/operating-costs/halves'
+import { AlaanBox } from '@/components/operating-costs/AlaanBox'
+import { JobBreakdown } from '@/components/operating-costs/JobBreakdown'
 import { AlaanExtras } from '@/components/operating-costs/alaan'
 import { FinalizeBar } from '@/components/operating-costs/close'
 import { MonthStepper } from '@/components/payroll/parts'
@@ -24,8 +33,7 @@ import { LinkPending } from '@/components/layout/LinkPending'
 export const metadata = { title: 'Operating costs' }
 export const dynamic = 'force-dynamic'
 
-/** Daily staff cost loads every day of the period; all time is capped to the latest months. */
-const MAX_DAILY_MONTHS = 12
+const round2 = (n: number) => Math.round(n * 100) / 100
 const nextYm = (ym: string) => {
   const y = Number(ym.slice(0, 4))
   const m = Number(ym.slice(5, 7))
@@ -48,14 +56,16 @@ const STAFF_ID = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 
 /**
  * Business → Operating costs.
- *  - The CEO and the manager see the company: tiles, inspector fuel, where it
- *    goes, the per-inspection chart and the cost ledger. Alaan spend and what's
- *    recovered are the CEO's only (v456).
+ *  - The CEO and the manager see the company. A month is read in halves (client
+ *    update, Dec 2026): 1–15, 16–month end and the full month, like Marketing;
+ *    the Alaan spend typed per half fills in Salik & parking and what each
+ *    inspection cost. Bills, additional costs and the month-end close are on the
+ *    full month. Commission (from Payroll), the Alaan spend and what's recovered
+ *    are the CEO's only (v456).
  *  - Inspectors and trainees see only their own costs (v332): their car and
  *    their daily jobs & company travel, month by month.
- *  - Daily staff cost (v315): one inspector's jobs, commission and company
- *    travel day by day, picked with tabs (`?who=<id>`) — each fuel row jumps
- *    there.
+ *  - `?who=<id>` opens that inspector's jobs and travel, day by day, under their
+ *    row of the fuel table.
  *  - `?staff=<id>` opens one person's own-costs view for an admin.
  */
 export default async function OperatingCostsPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
@@ -70,28 +80,79 @@ export default async function OperatingCostsPage({ searchParams }: { searchParam
   // Period floor and page data load in one parallel round.
   const ceo = session.access === 'ceo'
   const [period, data] = await loadPeriod(sp, getFirstOperatingMonth(), (p) =>
-    getOperatingCostsPage({ start: p.start, end: p.end, year: Number(p.anchor.slice(0, 4)) }, { alaan: ceo }),
+    getOperatingCostsPage({ start: p.start, end: p.end, year: Number(p.anchor.slice(0, 4)) }, { alaan: ceo, halves: p.kind === 'month' }),
   )
   const today = dubaiToday()
-
-  // Daily staff cost: one inspector at a time, over the whole period — a month, each month of
-  // a quarter or a year, or (all time) the latest MAX_DAILY_MONTHS months.
   const curMonth = today.slice(0, 7)
+  const monthYm = period.kind === 'month' ? period.start!.slice(0, 7) : null
   const periodMonths = monthsFromTo(period.start ? period.start.slice(0, 7) : period.min, [lastMonthBefore(period.end), curMonth].sort()[0])
-  const dailyMonths = periodMonths.slice(-MAX_DAILY_MONTHS)
-  const dailyCapped = dailyMonths.length < periodMonths.length
-  // The job & travel breakdown opens only when an inspector's "View job & travel breakdown" is clicked (?who=).
+  const view = monthYm ? monthViewOf(sp.view, monthYm, today) : 'end'
+  const half = !!monthYm && view !== 'end'
+  // The days on screen: the tab's, or the whole period's.
+  const range = monthYm ? viewDays(monthYm, view) : { from: period.start ?? `${period.min}-01`, end: period.end }
+
+  // The inspector whose job & travel breakdown is open.
   const who = data.fuel.rows.find((r) => r.id === sp.who)?.id ?? null
-  const service = { service: session.access === 'manager' }
-  const staff = !who
-    ? null
-    : period.kind === 'month'
-      ? await getStaffMonth(who, period.anchor, service)
-          .then((r) => (r.data ? { line: r.data.line, ledger: r.data.ledger, label: r.nav.label } : null))
-          .catch(() => null)
-      : await getStaffRange(who, dailyMonths, service)
-          .then((r) => (r ? { line: r.line, ledger: r.ledger, label: dailyCapped ? `Last ${dailyMonths.length} months` : period.label } : null))
-          .catch(() => null)
+  const year = String(data.year)
+  const months = [periodMonths[0], `${year}-01`, `${year}-12`].filter(Boolean).sort()
+  const upto = [months[months.length - 1], curMonth].sort()[0]
+  const [close, lockedSet, led, alaan, jobs] = await Promise.all([
+    // Month-end close (v591, lib/month-close.ts): a finalized month is read-only throughout.
+    monthYm ? getMonthClose('costs', monthYm) : Promise.resolve(null),
+    getFinalizedCostMonths(period.min, curMonth),
+    // Commission as Payroll pays it, by the day of each inspection.
+    ceo ? getLedCars(months[0], upto, { travel: false }).then((x) => x.cars) : Promise.resolve(null),
+    getAlaanHalves([monthYm ?? `${year}-01`, ALAAN_FROM > `${year}-01` ? ALAAN_FROM : `${year}-01`].sort()[0], upto),
+    who ? getJobs({ start: range.from, end: range.end }, { commission: ceo }) : Promise.resolve([]),
+  ])
+  const commissionIn = (from: string, end: string) => (led ? round2(led.filter((c) => c.date >= from && c.date < end).reduce((a, c) => a + c.commission, 0)) : null)
+  const commissionBy = led && new Map(data.months.map((m) => [m.month, commissionIn(`${m.month}-01`, `${nextYm(m.month)}-01`) ?? 0]))
+
+  // ── The month's halves ──
+  const halfOf = (line: HalfLine) => alaan.find((h) => h.ym === monthYm && h.line === line)
+  const [a1, a2] = [halfOf('ads_1'), halfOf('ads_2')]
+  const byHalf = a1?.byHalf ?? false
+  const missing: HalfLine[] = [a1, a2].flatMap((h) => (h && !h.recorded ? [h.line] : []))
+  const h1 = data.halves?.mid
+  const h2 = data.halves?.h2
+  // A month typed whole (before Dec 2026): its Salik & parking shared between the halves by cars.
+  const monthExtras = alaanOf(data.totals)
+  const shared = h1 && h2 && h1.cars + h2.cars ? round2((monthExtras * h1.cars) / (h1.cars + h2.cars)) : 0
+  const figuresOf = (v: FuelView, line: HalfLine, from: string, end: string): CostFigures => {
+    const a = halfOf(line)
+    const extras = a?.byHalf ? (a.recorded ? a.extras : null) : line === 'ads_1' ? shared : round2(monthExtras - shared)
+    return { fuel: v.fuel.credit, commission: commissionIn(from, end), extras, cars: v.cars }
+  }
+  const mid = monthYm ? viewDays(monthYm, 'mid') : null
+  const f1 = h1 && mid ? figuresOf(h1, 'ads_1', mid.from, mid.end) : null
+  const f2 = h2 && mid ? figuresOf(h2, 'ads_2', mid.end, period.end) : null
+  const full: CostFigures = {
+    fuel: data.totals.fuel ?? 0,
+    commission: commissionIn(period.start ?? '0000-01-01', period.end),
+    extras: missing.length ? null : monthExtras,
+    cars: data.cars,
+  }
+  const figures = view === 'mid' && f1 ? f1 : view === 'h2' && f2 ? f2 : full
+  // The strip and the blanks follow the tab on screen.
+  const missingHere = view === 'end' ? missing : missing.filter((l) => l === (view === 'mid' ? 'ads_1' : 'ads_2'))
+
+  // The fuel table of the tab: a half's Alaan fuel is the figure typed for it.
+  const alaanHere = view === 'mid' ? a1 : view === 'h2' ? a2 : undefined
+  const fuelView = half ? withAlaan(view === 'mid' ? h1! : h2!, ceo && byHalf ? alaanHere : undefined) : data
+
+  const lockNote = close ? `${period.label} is finalized — the CEO reopens it to make changes.` : null
+  const editableMonth = monthYm && !close ? period.start : null
+  // Back-filling a past month defaults the quick-add date into that month.
+  const defaultDate = monthYm && period.end <= today ? period.start! : today
+  // Bills (and Salik & parking of a month typed whole) are dated the 1st — never for a month still to come.
+  const billMonth = editableMonth && editableMonth <= today ? editableMonth : null
+  const fuelTotal = data.totals.fuel ?? 0
+  const otherTotal = round2(data.totals.total - fuelTotal)
+  // Bills and additional costs: everything that isn't fuel or Alaan, each line once.
+  const fixed = round2(otherTotal - monthExtras)
+  const label = half ? viewLong(monthYm, view) : period.label
+
+  // ── Links: a tab keeps the open breakdown, the breakdown keeps the tab ──
   const keep = new URLSearchParams()
   for (const [k, v] of Object.entries(sp)) if (v && k !== 'who') keep.set(k, v)
   const whoHref = (id: string) => {
@@ -101,27 +162,36 @@ export default async function OperatingCostsPage({ searchParams }: { searchParam
   }
   // Closing the breakdown goes back to the inspector table it was opened from.
   const closeHref = `/operating-costs${keep.size ? `?${keep}` : ''}#fuel`
+  const tabBase = periodHref('month', period.anchor, who ? `/operating-costs?who=${encodeURIComponent(who)}` : '/operating-costs')
+  const tabOf = (line: HalfLine) => (line === 'ads_1' ? tabBase : `${tabBase}&view=h2`)
+  const dueNow = (line: HalfLine) => !!monthYm && missing.includes(line) && today >= dueDay(monthYm, line)
 
-  // Month-end close (v591, lib/month-close.ts): a finalized month is read-only throughout.
-  const monthYm = period.kind === 'month' ? period.anchor : null
-  const [close, lockedSet] = await Promise.all([
-    monthYm ? getMonthClose('costs', monthYm) : Promise.resolve(null),
-    getFinalizedCostMonths(period.min, curMonth),
-  ])
-  const lockNote = close ? `${period.label} is finalized — the CEO reopens it to make changes.` : null
-  // Alaan spend is entered per month, so it is editable only on the Month view (and not once finalized).
-  const editableMonth = period.kind === 'month' && !close ? period.start : null
-  // Back-filling a past month defaults the quick-add date into that month.
-  const defaultDate = period.kind === 'month' && period.start && period.end <= today ? period.start : today
-  // Recurring bills, Salik & parking are typed per month and dated the 1st — never for a month still to come.
-  const billMonth = editableMonth && editableMonth <= today ? editableMonth : null
-  const fuelTotal = data.totals.fuel ?? 0
-  const alaanTotal = alaanOf(data.totals)
-  const otherTotal = Math.round((data.totals.total - fuelTotal) * 100) / 100
-  // The merged card's two sections (same lines CostLedger and RecurringBills list — nothing counted twice).
-  const billsTotal = Math.round(data.bills.reduce((a, b) => a + (b.fixed ?? 0) + (b.amount ?? 0), 0) * 100) / 100
-  const additionalTotal =
-    Math.round(data.ledger.filter((l) => !isAlaanCost(l.cost) && !(l.cost.recurrence === 'one_off' && billOf(l.cost))).reduce((a, l) => a + l.amount, 0) * 100) / 100
+  // ── Daily graphs: each day's own fuel and commission, Salik & parking evenly over the days so far ──
+  const days: string[] = []
+  if (monthYm) for (let t = Date.parse(`${range.from}T12:00:00Z`); t < Date.parse(`${range.end}T00:00:00Z`); t += 86_400_000) days.push(new Date(t).toISOString().slice(0, 10))
+  const sofar = days.filter((d) => d <= today).length
+  const perDay = (d: string, i: number) =>
+    i < sofar
+      ? fuelView.fuel.days.reduce((a, x) => a + (x.date === d ? x.allowance : 0), 0) + (led ?? []).reduce((a, c) => a + (c.date === d ? c.commission : 0), 0) + (figures.extras ?? 0) / sofar
+      : 0
+
+  const legacyEntry = !!monthYm && !byHalf
+  const showExtras = !monthYm || (legacyEntry && !half)
+  const jump = [
+    ...(half && byHalf ? [{ id: 'oc-alaan', label: 'Alaan spend' }] : []),
+    ...(monthYm && !half ? [{ id: 'oc-halves', label: 'First vs second half' }] : []),
+    { id: 'oc-totals', label: 'Totals' },
+    { id: 'oc-fuel', label: 'Fuel by inspector' },
+    ...(monthYm ? [{ id: 'oc-daily', label: 'Charts' }] : []),
+    ...(showExtras ? [{ id: 'oc-extras', label: 'Salik & parking' }] : []),
+    ...(half
+      ? []
+      : [
+          { id: 'oc-bills', label: 'Bills & additional costs' },
+          { id: 'oc-where', label: 'Where it goes' },
+        ]),
+    ...(monthYm && !half ? [{ id: 'oc-finalize', label: 'Finalize' }] : []),
+  ]
 
   return (
     <div className="space-y-5 sm:space-y-6">
@@ -131,142 +201,177 @@ export default async function OperatingCostsPage({ searchParams }: { searchParam
         description="Running costs only — marketing and payroll have their own pages."
         controls={
           <>
-            {/* Changing the period keeps the inspector picked in Daily staff cost. */}
+            {/* Changing the period keeps the open breakdown. */}
             <PeriodControl period={period} basePath={who ? `/operating-costs?who=${encodeURIComponent(who)}` : '/operating-costs'} />
-            {!close && <AddCostButton />}
+            {!close && !half && <AddCostButton />}
           </>
         }
       />
+
+      <JumpBar key={jump.map((j) => j.id).join()} center items={jump} />
+
+      {monthYm && (
+        <div className="flex sm:justify-end">
+          <MonthTabs ym={monthYm} view={view} today={today} base={tabBase} label="Operating costs period" dots={{ mid: dueNow('ads_1'), h2: dueNow('ads_2') }} />
+        </div>
+      )}
 
       {close && (
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-card-lg border border-chart-1/40 bg-chart-1/[0.06] px-4 py-3 text-[13px] text-text-secondary">
           <Lock size={14} className="text-chart-1" aria-hidden />
           <span className="font-semibold text-text-primary">{period.label} is finalized</span>
-          <span>· everything below is locked{ceo ? ' — reopen it at the foot of the page' : ''}.</span>
+          <span>· everything below is locked{ceo ? ` — reopen it at the foot of ${half ? 'the Full month tab' : 'the page'}` : ''}.</span>
         </p>
       )}
 
-      <CostTiles data={data} periodLabel={period.label} />
-
-      {/* Alaan spend and recovery are payroll figures — the CEO's (v456). */}
-      <InspectorFuel
-        data={data}
-        editableMonth={editableMonth}
-        periodLabel={period.label}
-        ceo={ceo}
-        dailyHref={whoHref}
-        locked={lockNote}
-        carMonth={monthYm ?? curMonth}
-      />
-
-      {staff && (
-        <DailyLedger
-          id="daily"
-          eyebrow="Daily staff cost"
-          title="Job & travel breakdown"
-          days={staff.ledger}
-          monthLabel={staff.label}
-          perKm={staff.line.fuel.perKm}
-          rateIsDefault={staff.line.fuel.rateIsDefault}
-          carLabel={staff.line.fuel.carLabel}
-          // Commission is the CEO's to see (and trainees earn none).
-          showPay={ceo && staff.line.payRole !== 'trainee'}
-          mode="costs"
-          sub={
-            ceo
-              ? 'Open a day for its jobs and travel legs. Commission is shown for audit — it’s a Payroll cost, not in the total above.'
-              : 'Open a day for its jobs and every travel leg behind the distance.'
-          }
-          controls={
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex gap-1.5 overflow-x-auto scrollbar-hide" role="tablist" aria-label="Whose daily cost">
-                {data.fuel.rows.map((r) => {
-                  const on = r.id === who
-                  return (
-                    <Link
-                      key={r.id}
-                      href={whoHref(r.id)}
-                      scroll={false}
-                      role="tab"
-                      aria-selected={on}
-                      className={cn(
-                        'shrink-0 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-[13px] font-semibold transition-colors',
-                        on ? 'border-text-primary bg-text-primary text-background' : 'border-border text-text-secondary hover:bg-subtle hover:text-text-primary',
-                      )}
-                    >
-                      {r.name.split(' ')[0]}
-                    </Link>
-                  )
-                })}
-              </div>
-              {dailyCapped && <span className="text-[12px] text-text-secondary">All time shows the latest {dailyMonths.length} months day by day — pick a year for older days.</span>}
-              <Link
-                href={closeHref}
-                scroll={false}
-                className="ml-auto inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold text-text-secondary hover:bg-subtle hover:text-text-primary"
-              >
-                <X size={15} aria-hidden /> Close breakdown
-              </Link>
-            </div>
-          }
-        />
+      {half && byHalf && alaanHere && (
+        <div id="oc-alaan" className="scroll-mt-32">
+          <AlaanBox ym={monthYm} line={alaanHere.line} people={alaanHere.people} today={today} locked={lockNote} />
+        </div>
       )}
 
-      {/* Keyed on the month: figures typed but not saved never carry into another month. */}
-      <AlaanExtras key={`alaan:${billMonth ?? period.label}`} rows={data.alaanExtras} month={billMonth} periodLabel={period.label} note={lockNote} />
-
-      {/* Fixed monthly bills and additional costs: one card, two sections, one total (Fahad).
-          Not overflow-hidden — the date picker opens below its field; the table rounds its own corners. */}
-      <Card className="p-0 sm:p-0">
-        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2 border-b border-border px-5 py-5 sm:px-[22px]">
-          <CardTitle className="mb-0" title="Bills & additional costs" sub={`Everything that isn’t fuel or Alaan · ${period.label}`} />
-          <p className="text-right">
-            <span className="block text-[12px] font-medium text-text-secondary">Bills + additional</span>
-            <span className="text-[22px] font-semibold leading-tight tracking-tight text-text-primary tabular-nums">{aed(billsTotal + additionalTotal)}</span>
-          </p>
+      {monthYm && !half && f1 && f2 && (
+        <div id="oc-halves" className="scroll-mt-32">
+          <CostHalves
+            ym={monthYm}
+            h1={f1}
+            h2={f2}
+            hint={
+              missing.length
+                ? `Enter the Alaan spend in the ${missing.map((l) => viewShort(monthYm, l === 'ads_1' ? 'mid' : 'h2')).join(' and ')} tab${missing.length > 1 ? 's' : ''} to fill the blanks.`
+                : null
+            }
+          />
         </div>
-        <RecurringBills embedded key={billMonth ?? period.label} bills={data.bills} month={billMonth} periodLabel={period.label} note={lockNote} />
-        <CostLedger
-          embedded
-          ledger={data.ledger}
-          periodLabel={period.label}
-          defaultDate={defaultDate}
-          today={today}
-          otherTotal={otherTotal}
-          lockedMonths={[...lockedSet]}
-          addLocked={lockNote}
-        />
-      </Card>
+      )}
 
-      <div className="grid gap-4 lg:grid-cols-[5fr_8fr] lg:gap-5">
-        <WhereItGoes totals={data.totals} periodLabel={period.label} />
-        <PerInspectionChart
-          months={data.months}
-          highlight={periodMonths}
-          currentMonth={curMonth}
-          sub={period.kind === 'all' ? `${data.months[0]?.month.slice(0, 4) ?? ''} by month · all-time totals are above` : `${data.months[0]?.month.slice(0, 4) ?? ''} by month · lower is better`}
+      {monthYm && <MissingAlaan ym={monthYm} lines={missingHere} today={today} hrefOf={half ? undefined : tabOf} />}
+
+      <div id="oc-totals" className="scroll-mt-32">
+        <CostSummary f={figures} fixed={fixed} half={half} />
+      </div>
+
+      {/* Alaan spend and recovery are payroll figures — the CEO's (v456). */}
+      <div id="oc-fuel" className="scroll-mt-32">
+        <InspectorFuel
+          data={{ ...fuelView, fuelPrices: data.fuelPrices }}
+          editableMonth={editableMonth}
+          entry={byHalf || !monthYm ? 'halves' : half ? 'whole' : 'month'}
+          periodLabel={label}
+          ceo={ceo}
+          dailyHref={whoHref}
+          closeHref={closeHref}
+          openId={who}
+          breakdown={
+            who && (
+              <JobBreakdown
+                key={`${who}:${range.from}:${range.end}`}
+                days={fuelView.fuel.days.filter((d) => d.inspectorId === who && d.km > 0).map((d) => ({ date: d.date, km: d.km, fuel: d.allowance, estimated: d.estimated }))}
+                jobs={jobs.filter((j) => j.status === 'done' && (j.inspectorId === who || j.riderIds.includes(who)))}
+                cols={ceo ? FUEL_COLS_CEO : FUEL_COLS}
+                fuelLast={!ceo}
+                today={today}
+                period={label}
+              />
+            )
+          }
+          locked={lockNote}
+          carMonth={monthYm ?? curMonth}
         />
       </div>
 
-      {/* Month view: Draft / Finalized, and the CEO's Finalize / Reopen (v591). */}
       {monthYm && (
-        <FinalizeBar
-          month={monthYm}
-          monthLabel={period.label}
-          finalizedAt={close?.finalizedAt ?? null}
-          canAct={ceo}
-          tooEarly={tooEarlyToFinalize(monthYm)}
-          summary={{
-            fuel: fuelTotal,
-            alaan: alaanTotal,
-            other: Math.round((otherTotal - alaanTotal) * 100) / 100,
-            total: data.totals.total,
-            blankBills: data.bills.filter((x) => x.amount === null && x.fixed === null).length,
-          }}
-        />
+        <div id="oc-daily" className="scroll-mt-32">
+          <CostGraphs days={days} upto={sofar} cars={days.map((d) => fuelView.carDates.filter((x) => x === d).length)} cost={figures.extras === null ? null : days.map(perDay)} />
+        </div>
+      )}
+
+      {/* Months typed in halves have their box at the top of each half. Keyed on the month: figures typed but not saved never carry into another month. */}
+      {showExtras && (
+        <div id="oc-extras" className="scroll-mt-32">
+          <AlaanExtras key={`alaan:${billMonth ?? period.label}`} rows={data.alaanExtras} month={billMonth} periodLabel={period.label} note={lockNote} />
+        </div>
+      )}
+
+      {half ? (
+        <p className="rounded-card-lg border border-dashed border-border px-4 py-3 text-[12.5px] text-text-secondary">
+          {legacyEntry
+            ? 'Alaan spend for this month was entered once, for the whole month. Monthly bills and additional costs are counted in the Full month tab.'
+            : 'Monthly bills and additional costs are counted in the Full month tab.'}
+        </p>
+      ) : (
+        <>
+          {/* Fixed monthly bills and additional costs: one card, two sections, one total (Fahad).
+              Not overflow-hidden — the date picker opens below its field; the table rounds its own corners. */}
+          <div id="oc-bills" className="scroll-mt-32">
+            <Card className="p-0 sm:p-0">
+              <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2 border-b border-border px-5 py-5 sm:px-[22px]">
+                <CardTitle className="mb-0" title="Bills & additional costs" sub={`Everything that isn’t fuel or Alaan · ${period.label}`} />
+                <p className="text-right">
+                  <span className="block text-[12px] font-medium text-text-secondary">Bills + additional</span>
+                  <span className="text-[22px] font-semibold leading-tight tracking-tight text-text-primary tabular-nums">{aed(fixed)}</span>
+                </p>
+              </div>
+              <RecurringBills embedded key={billMonth ?? period.label} bills={data.bills} month={billMonth} periodLabel={period.label} note={lockNote} />
+              <CostLedger
+                embedded
+                ledger={data.ledger}
+                periodLabel={period.label}
+                defaultDate={defaultDate}
+                today={today}
+                otherTotal={otherTotal}
+                lockedMonths={[...lockedSet]}
+                addLocked={lockNote}
+              />
+            </Card>
+          </div>
+
+          <div id="oc-where" className="grid scroll-mt-32 gap-4 lg:grid-cols-[5fr_8fr] lg:gap-5">
+            <WhereItGoes totals={data.totals} commission={full.commission} periodLabel={period.label} />
+            <PerInspectionChart
+              months={data.months}
+              commission={commissionBy}
+              pending={[...new Set(alaan.filter((h) => !h.recorded).map((h) => h.ym))]}
+              highlight={periodMonths}
+              currentMonth={curMonth}
+              sub={period.kind === 'all' ? `${year} by month · all-time totals are above` : `${year} by month · fuel, Salik & parking${ceo ? ', commission' : ''}. The rest is fixed cost.`}
+            />
+          </div>
+        </>
+      )}
+
+      {/* Full month: Draft / Finalized, and the CEO's Finalize / Reopen (v591). */}
+      {monthYm && !half && (
+        <div id="oc-finalize" className="scroll-mt-32">
+          <FinalizeBar
+            month={monthYm}
+            monthLabel={period.label}
+            finalizedAt={close?.finalizedAt ?? null}
+            canAct={ceo}
+            tooEarly={tooEarlyToFinalize(monthYm)}
+            summary={{
+              fuel: fuelTotal,
+              commission: full.commission,
+              alaan: monthExtras,
+              other: round2(otherTotal - monthExtras),
+              total: round2(data.totals.total + (full.commission ?? 0)),
+              blankBills: data.bills.filter((x) => x.amount === null && x.fixed === null).length,
+            }}
+          />
+        </div>
       )}
     </div>
   )
+}
+
+/** A half's fuel table with the Alaan fuel typed for it, and what that half would recover. */
+function withAlaan(v: FuelView, half: AlaanHalf | undefined): FuelView {
+  if (!half) return v
+  const rows = v.fuel.rows.map((r) => {
+    const alaan = half.people.find((p) => p.id === r.id)?.fuel ?? null
+    return { ...r, alaan, toRecover: alaan === null ? null : round2(Math.max(0, alaan - r.fuelCredit)) }
+  })
+  return { ...v, fuel: { ...v.fuel, rows } }
 }
 
 /**

@@ -86,7 +86,10 @@ export const getAlaanHalves = cache(async (from: string, to: string): Promise<Al
   const withCar = new Set(cars.map((c) => c.inspector_id))
   const out: AlaanHalf[] = []
   for (let ym = from; ym <= last; ym = nextMonth(ym)) {
-    const whole = !typed || ym < ALAAN_FROM || (await isFinalized('costs', ym))
+    const byHalf = !!typed && ym >= ALAAN_FROM
+    const whole = !byHalf || (await isFinalized('costs', ym))
+    // A finalized month keeps the figures typed for each half; only a month typed whole is shared out by cars.
+    const shared = !byHalf || !typed.some((r) => r.month.slice(0, 7) === ym)
     const monthCars = carsIn(inspections, `${ym}-01`, `${nextMonth(ym)}-01`)
     for (const line of LINES) {
       const days = viewDays(ym, line === 'ads_1' ? 'mid' : 'h2')
@@ -101,10 +104,11 @@ export const getAlaanHalves = cache(async (from: string, to: string): Promise<Al
       const fuelIn = whole || people.every((p) => p.fuel !== null)
       const extrasIn = whole || people.every((p) => p.salik !== null && p.parking !== null)
       const perMonth = monthCars ? Math.round((monthly.get(ym) ?? 0) / monthCars) : 0
-      const extras = whole ? perMonth * cars : sum((r) => r.salik_aed) + sum((r) => r.parking_aed)
+      const extras = shared ? perMonth * cars : sum((r) => r.salik_aed) + sum((r) => r.parking_aed)
       out.push({
         ym,
         line,
+        byHalf,
         people,
         fuelIn,
         extrasIn,
@@ -112,11 +116,14 @@ export const getAlaanHalves = cache(async (from: string, to: string): Promise<Al
         fuel: sum((r) => r.fuel_aed),
         extras,
         cars,
-        extrasPerCar: whole ? perMonth : cars ? Math.round(extras / cars) : 0,
+        extrasPerCar: shared ? perMonth : cars ? Math.round(extras / cars) : 0,
       })
     }
   }
   return out
 })
+
+/** Whether `ym`'s Alaan spend is typed in halves here (so its whole-month boxes are closed). */
+export const alaanInHalves = async (ym: string) => ym >= ALAAN_FROM && (await readRows(ym, ym)) !== null
 
 export const alaanByHalf = (halves: AlaanHalf[]) => new Map(halves.map((h) => [halfKey(h.ym, h.line), h]))

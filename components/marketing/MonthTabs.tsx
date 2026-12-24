@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils'
 import { MONTH_VIEWS, viewShort, type MonthView } from '@/lib/marketing-halves'
 
 /** "1–15 Dec · 16–31 Dec · Full month". The last two open on the 16th, when the second half starts. */
-export function MonthTabs({ ym, view, today, base, label }: { ym: string; view: MonthView; today: string; base: string; label: string }) {
+export function MonthTabs({ ym, view, today, base, label, dots }: { ym: string; view: MonthView; today: string; base: string; label: string; /** Tabs with something due to enter. */ dots?: Partial<Record<MonthView, boolean>> }) {
   const open = today >= `${ym}-16`
   return (
     <nav aria-label={label} className="grid w-full auto-cols-fr grid-flow-col gap-0.5 rounded-[10px] bg-subtle p-[3px] sm:flex sm:w-auto">
@@ -27,6 +27,7 @@ export function MonthTabs({ ym, view, today, base, label }: { ym: string; view: 
             className={cn(cls, 'min-h-[40px] transition-colors sm:min-h-[36px]', v === view ? 'bg-card font-semibold text-text-primary shadow-sm' : 'font-medium text-text-secondary hover:text-text-primary')}
           >
             {text}
+            {dots?.[v] && <span className="ml-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-fail" role="img" aria-label="Needs entering" />}
           </Link>
         )
       })}

@@ -55,6 +55,10 @@ export interface JobRow {
   chain: string | null
   /** A trainee who drove their own car to this job: their share, already inside km and fuel. */
   rider: { name: string; km: number; fuel: number } | null
+  /** Everyone else on the job (a trainee riding along). */
+  riderIds: string[]
+  /** It has a completed report: what Payroll and the fuel table count as a job. */
+  reported: boolean
   /** Price − commission − fuel; null where the commission is hidden. */
   net: number | null
 }

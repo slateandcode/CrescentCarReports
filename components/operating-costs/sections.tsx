@@ -1,3 +1,4 @@
+import { Fragment } from 'react'
 import Link from 'next/link'
 import { ChevronRight, Lock, Repeat } from 'lucide-react'
 import type { FuelRow, LedgerRow, MonthBar, OperatingCostsPage, OperatingCostTotals } from '@/lib/operating-costs'
@@ -72,26 +73,6 @@ function Tile({
 /** Salik + parking (v591 "Alaan") in a period's totals. */
 export const alaanOf = (t: OperatingCostTotals) => Math.round(((t.byCategory?.salik ?? 0) + (t.byCategory?.parking ?? 0)) * 100) / 100
 
-/**
- * The month-end summary (v591): Fuel, Alaan (Salik + parking), Other costs
- * (bills + additional costs) and the total — whole dirhams, one line each. The
- * category detail is in "Where it goes" further down.
- */
-export function CostTiles({ data, periodLabel }: { data: OperatingCostsPage; periodLabel: string }) {
-  const { totals } = data
-  const fuel = totals.fuel ?? 0
-  const alaan = alaanOf(totals)
-  const other = Math.round((totals.total - fuel - alaan) * 100) / 100
-  return (
-    <section aria-label="Operating costs at a glance" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      <Tile label="Fuel" value={aed(fuel)} sub={`Justified business fuel · ${km(data.fuel.km)}`} />
-      <Tile label="Alaan" value={aed(alaan)} sub="Salik + parking" />
-      <Tile label="Other costs" value={aed(other)} sub="Bills + additional costs" />
-      <Tile strong label={`Total · ${periodLabel}`} value={aed(totals.total)} sub={`${aed(data.perInspection)} per inspection · excl. marketing & payroll`} />
-    </section>
-  )
-}
-
 // ── Inspector fuel ───────────────────────────────────────────────────────────
 
 /** Alaan entry status (v456): a saved figure — even 0 — is "Saved"; blank is "Not entered". */
@@ -106,9 +87,9 @@ function AlaanStatus({ value }: { value: number | null }) {
 // One grid per row: a table on desktop (the client's v591 columns); on phones the same
 // cells stack as a block per inspector (name, then three figures a line), each figure
 // with its own label. The fuel rate sits under the name on phones.
-const FUEL_COLS_CEO =
+export const FUEL_COLS_CEO =
   'lg:grid-cols-[minmax(0,2.7fr)_minmax(0,0.45fr)_minmax(0,0.95fr)_minmax(0,0.85fr)_minmax(0,1fr)_minmax(0,1.1fr)_minmax(0,0.95fr)_minmax(0,0.9fr)]'
-const FUEL_COLS = 'lg:grid-cols-[minmax(0,2.4fr)_minmax(0,0.6fr)_minmax(0,1fr)_minmax(0,0.9fr)_minmax(0,1.1fr)]'
+export const FUEL_COLS = 'lg:grid-cols-[minmax(0,2.4fr)_minmax(0,0.6fr)_minmax(0,1fr)_minmax(0,0.9fr)_minmax(0,1.1fr)]'
 const FUEL_ROW = 'grid grid-cols-3 gap-x-3 gap-y-3.5 px-5 sm:px-[22px] lg:items-center lg:gap-x-4'
 /** "AED 0.23/km" — the client's compact rate, for the narrow Fuel rate column. */
 const rateCompact = (v: number) => `AED ${v.toFixed(2)}/km`
@@ -151,11 +132,11 @@ function FuelExplainer({ ceo }: { ceo: boolean }) {
         <li>Justified business fuel = business km × the car’s fuel rate: that month’s pump price for its fuel ÷ its average (km per litre). A month without a price uses the last one; a car without an average uses a full tank’s cost ÷ its range; AED 0.40/km until a car is set.</li>
         <li>
           Business km are worked out from each day’s jobs: home, every job in order, then home. A day whose route isn’t known counts 90 km per job, marked{' '}
-          <span className="font-semibold text-attention">estimated</span>.
+          <span className="font-semibold text-attention">estimated</span>; from 1 January 2027 it has no fuel paid.
         </li>
         {ceo && (
           <li>
-            Alaan fuel spend is entered per inspector each month (Month view). Anything above that month’s justified business fuel is recovered from salary in Payroll; the company bears the
+            Alaan fuel spend is entered per inspector (Month view). Anything above that month’s justified business fuel is recovered from salary in Payroll; the company bears the
             rest.
           </li>
         )}
@@ -169,9 +150,9 @@ function FuelExplainer({ ceo }: { ceo: boolean }) {
  * fuel should be recovered from payroll?"), in his terms: four plain tiles, then
  * one row per inspector (the admin, Khalid, first) with their car (Edit car),
  * jobs, business km, fuel rate and the justified business fuel it earns. The
- * CEO also gets the month's Alaan fuel spend (typed inline on the Month view),
- * what's recovered from salary and what the company bears. Each name opens that
- * person's job & travel breakdown (Daily staff cost) further down.
+ * CEO also gets the Alaan fuel spend, what's recovered from salary and what the
+ * company bears. Each name opens that person's job & travel breakdown right
+ * under their row.
  */
 export function InspectorFuel({
   data,
@@ -179,10 +160,14 @@ export function InspectorFuel({
   periodLabel,
   ceo,
   dailyHref,
+  closeHref,
+  openId,
+  breakdown,
+  entry,
   locked,
   carMonth,
 }: {
-  data: OperatingCostsPage
+  data: Pick<OperatingCostsPage, 'fuel' | 'cars' | 'fuelPrices'>
   editableMonth: string | null
   periodLabel: string
   ceo: boolean
@@ -190,8 +175,13 @@ export function InspectorFuel({
   locked?: string | null
   /** YYYY-MM on screen, for Edit car's finalized check. */
   carMonth?: string
-  /** Their row in the Daily staff cost section. */
+  /** Opens someone's job & travel breakdown; `closeHref` closes the open one (`openId`). */
   dailyHref: (inspectorId: string) => string
+  closeHref: string
+  openId: string | null
+  breakdown: React.ReactNode
+  /** Where the month's Alaan fuel is typed: in halves (the Alaan spend box), or here once for the whole month (before Dec 2026; `whole` = one of that month's halves). */
+  entry: 'halves' | 'month' | 'whole'
 }) {
   const { rows, credit } = data.fuel
   const inspectors: CarInspector[] = rows.map((r) => ({ id: r.id, name: r.name, car: r.car }))
@@ -209,7 +199,13 @@ export function InspectorFuel({
           {ceo ? (
             <>
               <span className="font-semibold text-text-primary">Recovery = company fuel spend − justified business fuel</span>, never below zero.
-              {locked ? ` ${locked}` : !editableMonth && ' Alaan fuel spend is entered month by month — pick Month to change it.'}
+              {locked
+                ? ` ${locked}`
+                : !editableMonth
+                  ? ' Alaan fuel spend is entered month by month — pick Month to change it.'
+                  : entry === 'whole'
+                    ? ' Alaan fuel spend for this month was entered once, for the whole month: see Full month.'
+                    : entry === 'halves' && ' Alaan spend is entered for 1–15 and again for 16 to month end, in the Alaan spend box at the top of each half.'}
             </>
           ) : (
             <span className="font-semibold text-text-primary">Justified business fuel = business km × the car’s fuel rate.</span>
@@ -227,21 +223,20 @@ export function InspectorFuel({
       )}
 
       <div className={cn('grid grid-cols-2 gap-3 px-5 pb-5 sm:px-[22px]', ceo ? 'lg:grid-cols-4' : 'lg:grid-cols-3')}>
-        {/* Each person's reports, a trainee's ride-alongs included; the cars (P&L's count) beneath. */}
-        <Tile label="Completed inspector jobs" value={num(jobs)} sub={`${num(data.cars)} car${data.cars === 1 ? '' : 's'} inspected`} />
-        <Tile
-          label="Recorded business travel"
-          value={km(data.fuel.km)}
-          sub={data.fuel.estimatedKm > 0 ? `${km(data.fuel.estimatedKm)} estimated` : undefined}
-          subTone={data.fuel.estimatedKm > 0 ? 'attention' : undefined}
-        />
         {ceo ? (
           <>
+            {/* Each person's reports, a trainee's ride-alongs included; then the cars (P&L's count). */}
+            <Tile label="Total business km" value={km(data.fuel.km)} sub={`${num(jobs)} jobs · ${num(data.cars)} car${data.cars === 1 ? '' : 's'} inspected`} />
+            <Tile label="Justified fuel spend" value={aed(credit)} sub="Business km × each car’s fuel rate" />
             <Tile label="Alaan fuel spend" value={<AlaanTotal rows={alaanRows} field="alaan" />} sub="Company fuel cards" />
-            <Tile highlight label="Recover from payroll" value={<AlaanTotal rows={alaanRows} field="recover" />} sub="Recovered from salary" />
+            <Tile highlight label="Recovered from payroll" value={<AlaanTotal rows={alaanRows} field="recover" />} sub="Spent above the justified fuel · taken from salary at month end" />
           </>
         ) : (
-          <Tile className="col-span-2 lg:col-span-1" label="Justified business fuel" value={aed(credit)} sub="The P&L’s fuel line" />
+          <>
+            <Tile label="Completed inspector jobs" value={num(jobs)} sub={`${num(data.cars)} car${data.cars === 1 ? '' : 's'} inspected`} />
+            <Tile label="Recorded business travel" value={km(data.fuel.km)} />
+            <Tile className="col-span-2 lg:col-span-1" label="Justified business fuel" value={aed(credit)} sub="The P&L’s fuel line" />
+          </>
         )}
       </div>
 
@@ -280,8 +275,12 @@ export function InspectorFuel({
         {rows.length === 0 && <p className="px-5 py-8 text-center text-[13px] text-text-secondary">No active inspectors yet.</p>}
         {rows.map((r) => {
           const alaanRow = alaanRows.find((x) => x.id === r.id)!
+          const open = openId === r.id
+          const href = open ? closeHref : dailyHref(r.id)
+          const linkText = open ? 'Hide job & travel breakdown' : BREAKDOWN
           return (
-            <div key={r.id} role="row" className={cn(FUEL_ROW, 'border-b border-border py-4 lg:py-3', cols)}>
+            <Fragment key={r.id}>
+            <div role="row" className={cn(FUEL_ROW, 'py-4 lg:py-3', !open && 'border-b border-border', cols)}>
               <div role="cell" className="col-span-3 flex min-w-0 items-center gap-3 lg:col-span-1">
                 <div className="min-w-0 flex-1">
                   <p className="text-[14.5px] font-semibold text-text-primary lg:text-[14px]">{r.name}</p>
@@ -296,11 +295,11 @@ export function InspectorFuel({
                     </span>
                   </div>
                   <Link
-                    href={dailyHref(r.id)}
+                    href={href}
                     scroll={false}
                     className="hidden text-[12px] font-semibold text-chart-1 underline-offset-2 hover:underline lg:inline-block lg:py-0.5 xl:whitespace-nowrap"
                   >
-                    {BREAKDOWN}
+                    {linkText}
                   </Link>
                 </div>
                 {!locked && <CarSettings variant="pencil" inspectors={inspectors} inspectorId={r.id} month={carMonth} prices={data.fuelPrices.available ? data.fuelPrices.grades : undefined} />}
@@ -324,7 +323,12 @@ export function InspectorFuel({
               {ceo && (
                 <>
                   <FuelCell label="Alaan fuel spend" className="lg:flex lg:flex-col lg:items-end">
-                    {editableMonth ? (
+                    {entry !== 'month' ? (
+                      <span className="flex flex-col items-start gap-0.5 lg:items-end">
+                        <span>{aed(r.alaan)}</span>
+                        {r.alaan === null && entry === 'halves' && !locked && editableMonth && <span className="text-[11.5px] font-normal text-text-secondary">Not entered yet</span>}
+                      </span>
+                    ) : editableMonth ? (
                       <span className="flex flex-col items-start gap-1 lg:items-end">
                         <AlaanInput
                           key={`${r.id}:${editableMonth}:${r.alaan ?? ''}`}
@@ -351,15 +355,21 @@ export function InspectorFuel({
               {/* Phones: the breakdown link as a full-width button at the foot of the block. */}
               <div role="cell" className="col-span-3 lg:hidden">
                 <Link
-                  href={dailyHref(r.id)}
+                  href={href}
                   scroll={false}
                   className="flex h-10 items-center justify-between rounded-lg bg-subtle px-3 text-[12.5px] font-semibold text-text-primary transition-colors hover:bg-subtle/70"
                 >
-                  {BREAKDOWN}
-                  <ChevronRight size={14} className="text-text-secondary" aria-hidden />
+                  {linkText}
+                  <ChevronRight size={14} className={cn('text-text-secondary transition-transform', open && 'rotate-90')} aria-hidden />
                 </Link>
               </div>
             </div>
+            {open && (
+              <div id="daily" role="row" className="scroll-mt-24 border-b border-border bg-subtle/30">
+                <div role="cell">{breakdown}</div>
+              </div>
+            )}
+            </Fragment>
           )
         })}
 
@@ -497,20 +507,26 @@ function OwnTile({ label, value, note, warn }: { label: string; value: string; n
  * spend this period, biggest first — so phone and software aren't hidden in
  * one "Other".
  */
-export function WhereItGoes({ totals, periodLabel }: { totals: OperatingCostTotals; periodLabel: string }) {
-  const slices = SLICES.filter((s) => s.key === 'fuel' || sliceValue(totals, s.key) > 0).sort((a, b) => sliceValue(totals, b.key) - sliceValue(totals, a.key))
+export function WhereItGoes({ totals: costs, commission, periodLabel }: { totals: OperatingCostTotals; /** Paid to inspectors, from Payroll; null = not shown. */ commission: number | null; periodLabel: string }) {
+  const totals = { total: Math.round((costs.total + (commission ?? 0)) * 100) / 100 }
+  const slices = [
+    ...SLICES.map((s) => ({ ...s, value: sliceValue(costs, s.key) })),
+    ...(commission ? [{ key: 'commission', label: 'Commission', color: 'chart-positive' as const, value: commission }] : []),
+  ]
+    .filter((s) => s.key === 'fuel' || s.value > 0)
+    .sort((a, b) => b.value - a.value)
   return (
     <Card>
       <CardTitle title="Where it goes" sub={`Share of operating costs · ${periodLabel}`} />
       <div className="flex flex-col items-center gap-6 sm:flex-row sm:items-center">
         <Donut
-          segments={slices.map((s) => ({ label: s.label, value: sliceValue(totals, s.key), color: s.color }))}
+          segments={slices.map((s) => ({ label: s.label, value: s.value, color: s.color }))}
           center={totals.total > 0 ? num(totals.total) : DASH}
           centerLabel="AED total"
         />
         <ul className="w-full min-w-0 flex-1 space-y-3">
           {slices.map((s) => {
-            const v = sliceValue(totals, s.key)
+            const v = s.value
             return (
               <li key={s.key} className="flex items-center gap-2.5 text-[13px]">
                 <Swatch color={s.color} />
@@ -526,37 +542,61 @@ export function WhereItGoes({ totals, periodLabel }: { totals: OperatingCostTota
   )
 }
 
-/** The chart's four plain groups (the ten categories were too many colours to read at a glance). */
-const PER_CAR_GROUPS: (PerInspectionGroup & { slices: CostSlice[] })[] = [
-  { key: 'fuel', label: 'Fuel', sub: 'Justified business fuel', color: 'chart-1', slices: ['fuel'] },
-  { key: 'car', label: 'Car & travel', sub: 'Vehicle, Salik / tolls, parking', color: 'chart-5', slices: ['vehicle', 'salik', 'parking'] },
-  { key: 'bills', label: 'Bills & admin', sub: 'Software, phone / data, insurance, office / admin', color: 'chart-7', slices: ['software', 'phone', 'insurance', 'admin'] },
-  { key: 'other', label: 'Tools & other', sub: 'Tools & equipment, other costs', color: 'chart-4', slices: ['tools', 'other'] },
+/** What an inspection costs to do; bills and other fixed costs aren't in the chart. */
+const PER_CAR_GROUPS: PerInspectionGroup[] = [
+  { key: 'fuel', label: 'Fuel', sub: 'Justified business fuel', color: 'chart-1' },
+  { key: 'alaan', label: 'Salik & parking', sub: 'Alaan statement', color: 'chart-5' },
+  { key: 'commission', label: 'Commission', sub: 'Paid to inspectors (Payroll)', color: 'chart-positive' },
 ]
 
 /** `highlight`: the selected period's months (YYYY-MM) — a quarter lights up its three bars, a year all of them. */
-export function PerInspectionChart({ months, highlight, currentMonth, sub }: { months: MonthBar[]; highlight: string[]; currentMonth: string; sub: string }) {
-  const sliceLabel = (k: CostSlice) => SLICES.find((x) => x.key === k)?.label ?? k
+export function PerInspectionChart({
+  months,
+  commission,
+  pending,
+  highlight,
+  currentMonth,
+  sub,
+}: {
+  months: MonthBar[]
+  /** Commission by month (YYYY-MM); null = not shown. */
+  commission: Map<string, number> | null
+  /** Months whose Alaan spend isn't all in. */
+  pending: string[]
+  highlight: string[]
+  currentMonth: string
+  sub: string
+}) {
   const data: PerInspectionMonth[] = months.map((m) => {
     const known = m.month <= currentMonth && m.cars > 0
+    const values = {
+      fuel: [{ label: 'Fuel', value: m.totals.fuel ?? 0 }],
+      alaan: [
+        { label: 'Salik', value: m.totals.byCategory?.salik ?? 0 },
+        { label: 'Parking', value: m.totals.byCategory?.parking ?? 0 },
+      ],
+      commission: [{ label: 'Commission', value: commission?.get(m.month) ?? 0 }],
+    }
+    const total = Object.values(values).flat().reduce((a, p) => a + p.value, 0)
     return {
       month: m.month,
       short: monthName(m.month).slice(0, 3),
       long: `${monthName(m.month)} ${m.month.slice(0, 4)}`,
       cars: m.cars,
-      perCar: known ? m.totals.total / m.cars : null,
-      total: m.totals.total,
+      perCar: known ? total / m.cars : null,
+      total,
       future: m.month > currentMonth,
       highlight: highlight.includes(m.month),
+      alaanPending: known && pending.includes(m.month),
       groups: known
-        ? PER_CAR_GROUPS.map((g) => {
-            const parts = g.slices.map((k) => ({ label: sliceLabel(k), value: sliceValue(m.totals, k) / m.cars }))
-            return { key: g.key, value: parts.reduce((a, p) => a + p.value, 0), parts }
+        ? (Object.keys(values) as (keyof typeof values)[]).map((key) => {
+            const parts = values[key].map((p) => ({ label: p.label, value: p.value / m.cars }))
+            return { key, value: parts.reduce((a, p) => a + p.value, 0), parts }
           })
         : [],
     }
   })
-  return <PerInspectionChartView months={data} groups={PER_CAR_GROUPS.map(({ slices: _s, ...g }) => g)} sub={sub} />
+  return <PerInspectionChartView months={data} groups={PER_CAR_GROUPS.filter((g) => g.key !== 'commission' || commission)} sub={sub} />
 }
 
 // ── Additional costs ─────────────────────────────────────────────────────────
@@ -606,7 +646,8 @@ export function CostLedger({
   embedded?: boolean
 }) {
   const ledger = all.filter((l) => !isAlaanCost(l.cost) && !(l.cost.recurrence === 'one_off' && billOf(l.cost)))
-  const total = Math.round(ledger.reduce((a, l) => a + l.amount, 0) * 100) / 100
+  // A fixed bill that repeats monthly is changed from this list, but it is counted once: under Fixed monthly bills.
+  const total = Math.round(ledger.reduce((a, l) => a + (embedded && billOf(l.cost) ? 0 : l.amount), 0) * 100) / 100
   const recurring = ledger.filter((l) => l.cost.recurrence === 'monthly').length
   const thisMonth = today.slice(0, 7)
   const Wrap = embedded ? 'section' : Card
@@ -682,6 +723,7 @@ export function CostLedger({
                     {/* Fils-aware, like the total: whole-AED rows wouldn't add up to it. */}
                     <span className="block font-semibold text-text-primary">{aedFils(l.amount)}</span>
                     {l.times > 1 && <span className="block text-[11.5px] text-text-secondary">{aedFils(c.amount_aed)} / mo</span>}
+                    {embedded && billOf(c) && <span className="block text-[11.5px] text-text-secondary">in fixed bills</span>}
                   </td>
                   <td className="py-3 pr-4 text-right">
                     {touchesLocked(c, lockedMonths, thisMonth) ? (
