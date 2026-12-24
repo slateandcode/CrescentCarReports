@@ -96,8 +96,10 @@ import {
   SECTION_CONT_MM,
   SECTION_FIRST_MM,
   WHEEL_DIAGRAM_MM,
+  type PassRow,
   type SectionBlock,
 } from '@/lib/report-paginate'
+import { DISCLAIMER_POINTS, TERMS_LINE, accidentNotice, hasNewLegalText, passNote } from '@/lib/report-legal'
 
 // ════════════════════════════════════════════════════════════════════════
 // Shared building blocks
@@ -235,24 +237,30 @@ function IssueCard({ title, state }: { title: string; state: ChecklistItemState 
 }
 
 /** "Checks passed" rendered line-by-line, each with a Pass badge. */
-function PassList({ titles }: { titles: string[] }) {
-  if (titles.length === 0) return null
+function PassList({ rows }: { rows: PassRow[] }) {
+  if (rows.length === 0) return null
   return (
     <div className="avoid-break overflow-hidden rounded-xl border border-doc-border">
       <p className="flex items-center gap-1.5 border-b border-doc-border bg-doc-surface px-3.5 py-2 text-[10px] font-bold uppercase tracking-[0.14em] text-[#15803D]">
         <CheckCircle2 size={13} /> Checks passed
       </p>
-      {titles.map((t) => (
-        <div
-          key={t}
-          className="flex items-center justify-between gap-3 border-b border-doc-border px-3.5 py-2 last:border-0"
-        >
-          <span className="text-[12px] font-medium text-doc-ink">{t}</span>
-          <DocStatusBadge status="pass" />
+      {rows.map((r) => (
+        <div key={r.title} className="border-b border-doc-border px-3.5 py-2 last:border-0">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[12px] font-medium text-doc-ink">{r.title}</span>
+            <DocStatusBadge status="pass" />
+          </div>
+          <LegalNote text={r.note} />
         </div>
       ))}
     </div>
   )
+}
+
+/** The short legal note under a passed accident or odometer check. */
+function LegalNote({ text }: { text?: string | null }) {
+  if (!text) return null
+  return <p className="mt-1 max-w-[570px] text-[11.5px] leading-[1.55] text-doc-muted">{text}</p>
 }
 
 function EmptySection({ label }: { label: string }) {
@@ -292,8 +300,8 @@ function EmptySection({ label }: { label: string }) {
 function splitItems(report: InspectionReport, section: SectionDef) {
   const state = report.checklist?.[section.id] || {}
   const issues: { title: string; state: ChecklistItemState }[] = []
-  const passEvidence: { title: string; state: ChecklistItemState }[] = []
-  const passes: string[] = []
+  const passEvidence: (PassRow & { state: ChecklistItemState })[] = []
+  const passes: PassRow[] = []
   for (const item of itemsOf(section, state)) {
     const st = state[item.id]
     // Default-pass: an untouched item counts as a Pass (effectiveStatus), so it
@@ -302,16 +310,17 @@ function splitItems(report: InspectionReport, section: SectionDef) {
     // assessed"). Issue/evidence branches only fire when `st` is present.
     const status = effectiveStatus(st)
     const manualComment = st?.commentManual === true && (st.comment ?? '').trim().length > 0
+    const note = status === 'pass' ? passNote(report, item.id) : null
     if (st && isIssue(status)) issues.push({ title: item.title, state: st })
     else if (st && ((st.photos?.length ?? 0) > 0 || itemStatus(st) === 'na' || manualComment))
-      passEvidence.push({ title: item.title, state: st })
-    else passes.push(item.title)
+      passEvidence.push({ title: item.title, state: st, note })
+    else passes.push({ title: item.title, note })
   }
   return { issues, passEvidence, passes, graded: issues.length + passEvidence.length + passes.length }
 }
 
 /** Compact card for a passing item that has supporting evidence photos. */
-function PassEvidenceCard({ title, state }: { title: string; state: ChecklistItemState }) {
+function PassEvidenceCard({ title, state, note }: PassRow & { state: ChecklistItemState }) {
   const status = itemStatus(state)
   const comment = itemComment(state)
   return (
@@ -321,6 +330,7 @@ function PassEvidenceCard({ title, state }: { title: string; state: ChecklistIte
         {status && <DocStatusBadge status={status} />}
       </div>
       {comment && <p className="mt-1 text-[12px] leading-relaxed text-doc-ink">{comment}</p>}
+      <LegalNote text={note} />
       <ItemPhotos photos={state.photos} alt={title} />
     </div>
   )
@@ -985,9 +995,9 @@ function SectionChunkBody({ chunk }: { chunk: SectionBlock[] }) {
         <IssueCard key={`i-${i}`} title={it.title} state={it.state} />
       ))}
       {evidence.map((it, i) => (
-        <PassEvidenceCard key={`e-${i}`} title={it.title} state={it.state} />
+        <PassEvidenceCard key={`e-${i}`} title={it.title} state={it.state} note={it.note} />
       ))}
-      <PassList titles={passes} />
+      <PassList rows={passes} />
     </div>
   )
 }
@@ -1056,7 +1066,7 @@ export function ReportAccidentHistoryPage({ report, index }: { report: Inspectio
         <DocHeader label="Accident History" />
         <div className="flex flex-1 flex-col px-12 pt-9 pb-14">
           <DocSectionTitle index={index}>Accident History Search</DocSectionTitle>
-          <AccidentNotice />
+          <AccidentNotice text={accidentNotice(report)} />
           <EmptySection label="Accident history" />
         </div>
         <DocFooter reference={report.report_reference} note="Accident history" />
@@ -1064,10 +1074,12 @@ export function ReportAccidentHistoryPage({ report, index }: { report: Inspectio
     )
   }
 
-  // leadMm reserves first-page space for the "Important" notice, which only shows
-  // on page 1 (continuation pages skip it).
+  // On a pass the note under the check says it all, so the "Important" box goes
+  // (reports from before the new wording keep it). leadMm reserves its space on
+  // page 1; continuation pages skip it.
+  const notice = !(hasNewLegalText(report) && issues.length === 0 && [...passes, ...passEvidence].every((r) => r.note))
   const chunks = paginateSectionBlocks(buildSectionBlocks({ issues, passEvidence, passes }), {
-    leadMm: 26,
+    leadMm: notice ? 26 : 0,
     headerExtraMm: headerExtraMm(effectiveBrand(report)),
   })
   return chunks.map((chunk, ci) => (
@@ -1078,7 +1090,7 @@ export function ReportAccidentHistoryPage({ report, index }: { report: Inspectio
           Accident History Search{ci > 0 ? ' (continued)' : ''}
         </DocSectionTitle>
         {ci === 0 && <SectionScoreHeader report={report} section={section} />}
-        {ci === 0 && <AccidentNotice />}
+        {ci === 0 && notice && <AccidentNotice text={accidentNotice(report)} />}
         <SectionChunkBody chunk={chunk} />
       </div>
       <DocFooter reference={report.report_reference} note="Accident history" />
@@ -1086,14 +1098,13 @@ export function ReportAccidentHistoryPage({ report, index }: { report: Inspectio
   ))
 }
 
-/** The standing "no record ≠ never crashed" disclaimer on the accident page. */
-function AccidentNotice() {
+/** The "Important" box on the accident page. */
+function AccidentNotice({ text }: { text: string }) {
   return (
     <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-doc-border bg-doc-surface px-4 py-3">
       <Info size={16} className="mt-0.5 shrink-0 text-accent" />
       <p className="text-[12px] leading-relaxed text-doc-ink">
-        <span className="font-semibold">Important:</span> no accident record found does not guarantee the car has never
-        been involved in an accident. It only means no accident record was found in the sources checked.
+        <span className="font-semibold">Important:</span> {text}
       </p>
     </div>
   )
@@ -1249,7 +1260,7 @@ export function ReportExteriorPage({ report, index }: { report: InspectionReport
               </div>
             )}
             <div className="mt-3">
-              <PassList titles={firstCol.passes} />
+              <PassList rows={firstCol.passes} />
             </div>
           </div>
         </div>
@@ -1780,13 +1791,14 @@ function Callout({ title, children }: { title?: string; children: React.ReactNod
 // Legal Disclaimer (brief section 13)
 // ════════════════════════════════════════════════════════════════════════
 /**
- * The legal text names the company throughout, so in white-label mode every
+ * The nine points of reports created before the new wording (lib/report-legal.ts).
+ * This text names the company throughout, so in white-label mode every
  * reference swaps for a neutral "the inspection provider". `p` is the
  * mid-sentence form, `P` the sentence-start form (both are simply the brand
  * name when branded — template literals keep one canonical text, not two
  * drifting copies).
  */
-function disclaimerPoints(branded: boolean): { title: string; body: string }[] {
+function oldDisclaimerPoints(branded: boolean): { title: string; body: string }[] {
   const p = branded ? 'Crescent Car Check' : 'the inspection provider'
   const P = branded ? 'Crescent Car Check' : 'The inspection provider'
   return [
@@ -1831,6 +1843,7 @@ function disclaimerPoints(branded: boolean): { title: string; body: string }[] {
 
 export function ReportDisclaimerPage({ report, index }: { report: InspectionReport; index: string }) {
   const branded = !report.hide_branding
+  const current = hasNewLegalText(report)
   return (
     <DocPage watermark>
       <DocHeader label="Disclaimer" />
@@ -1838,9 +1851,9 @@ export function ReportDisclaimerPage({ report, index }: { report: InspectionRepo
         <DocSectionTitle index={index}>Legal Disclaimer</DocSectionTitle>
 
         <div className="rounded-2xl border border-doc-border bg-doc-surface p-6">
-          <ol className="space-y-3">
-            {disclaimerPoints(branded).map((p, i) => (
-              <li key={i} className="avoid-break flex gap-3 text-[11.5px] leading-relaxed text-doc-ink">
+          <ol className={current ? 'space-y-[5px]' : 'space-y-3'}>
+            {(current ? DISCLAIMER_POINTS : oldDisclaimerPoints(branded)).map((p, i) => (
+              <li key={i} className={`avoid-break flex gap-3 text-[11.5px] text-doc-ink ${current ? 'leading-[1.5]' : 'leading-relaxed'}`}>
                 <span className="tnum mt-0.5 shrink-0 text-[11px] font-bold text-accent">{String(i + 1).padStart(2, '0')}</span>
                 <span>
                   <span className="font-bold text-doc-ink">{p.title}. </span>
@@ -1853,7 +1866,7 @@ export function ReportDisclaimerPage({ report, index }: { report: InspectionRepo
 
         <div className="mt-auto border-t border-doc-border pt-5">
           <p className="text-[11.5px] leading-relaxed text-doc-muted">
-            By relying on this report, the recipient acknowledges and accepts the terms of this disclaimer.
+            {current && branded ? TERMS_LINE : 'By relying on this report, the recipient acknowledges and accepts the terms of this disclaimer.'}
           </p>
           <p className="mt-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-doc-muted">
             {branded ? 'Crescent Car Reports · by Crescent Car Check' : 'Vehicle Inspection Report'} ·{' '}

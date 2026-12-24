@@ -1,6 +1,7 @@
 import type { InspectionReport } from '@/lib/report-types'
 import { getTemplate } from '@/lib/report-templates'
-import { brandConfig, effectiveBrand } from '@/lib/report-brand'
+import { effectiveBrand } from '@/lib/report-brand'
+import { hasDisclaimerPage } from '@/lib/report-legal'
 import {
   ReportCoverPage,
   ReportAlphaCoverPage,
@@ -35,7 +36,6 @@ export function ReportDocument({
   // Whose document this is. White-label (hide_branding) still wins over a brand:
   // "show no identity" is a stronger instruction than "show theirs".
   const brand = effectiveBrand(report)
-  const { disclaimerPage } = report.hide_branding ? { disclaimerPage: true } : brandConfig(report)
   const present = new Set(template.sections.map((s) => s.id))
   const hasNotes = Boolean(report.inspector_summary || report.price_negotiation_notes)
   const showFinalNotes = template.recommendationEnabled || hasNotes
@@ -83,7 +83,7 @@ export function ReportDocument({
   // Alpha asked for the legal disclaimer dropped (Cash & Cars follows suit): the
   // text names the inspection provider throughout and their legal position is
   // theirs to state.
-  if (disclaimerPage) pages.push(<ReportDisclaimerPage key="disclaimer" report={report} index={next()} />)
+  if (hasDisclaimerPage(report)) pages.push(<ReportDisclaimerPage key="disclaimer" report={report} index={next()} />)
 
   return (
     // Brand + white-label modifiers drive the CSS-side swaps in the shared chrome

@@ -67,37 +67,45 @@ export function headerExtraMm(brand: ReportBrand): number {
 
 /** A "Checks passed" list reopens its bordered header each page it appears on. */
 const PASSLIST_HEADER_MM = 12
+/** The three-line legal note under a passed accident or odometer check. */
+const PASS_NOTE_MM = 13
 /** One row of the 3-up photo gallery grid (aspect-4/3 frame + caption + gap). */
 const GALLERY_ROW_MM = 54
 
 // ─── Block model ────────────────────────────────────────────────────────────
 export type SectionBlock =
   | { kind: 'issue'; title: string; state: ChecklistItemState }
-  | { kind: 'evidence'; title: string; state: ChecklistItemState }
-  | { kind: 'pass'; title: string }
+  | { kind: 'evidence'; title: string; state: ChecklistItemState; note?: string | null }
+  | { kind: 'pass'; title: string; note?: string | null }
+
+/** A passed check. `note`: the legal note printed under it (lib/report-legal.ts). */
+export interface PassRow {
+  title: string
+  note?: string | null
+}
 
 /** Build the ordered block list for a scored section (issues → evidence → passes). */
 export function buildSectionBlocks(input: {
   issues: { title: string; state: ChecklistItemState }[]
-  passEvidence: { title: string; state: ChecklistItemState }[]
-  passes: string[]
+  passEvidence: (PassRow & { state: ChecklistItemState })[]
+  passes: PassRow[]
 }): SectionBlock[] {
   return [
     ...input.issues.map((i): SectionBlock => ({ kind: 'issue', title: i.title, state: i.state })),
-    ...input.passEvidence.map((i): SectionBlock => ({ kind: 'evidence', title: i.title, state: i.state })),
-    ...input.passes.map((t): SectionBlock => ({ kind: 'pass', title: t })),
+    ...input.passEvidence.map((i): SectionBlock => ({ kind: 'evidence', title: i.title, state: i.state, note: i.note })),
+    ...input.passes.map((p): SectionBlock => ({ kind: 'pass', title: p.title, note: p.note })),
   ]
 }
 
 /** Group a chunk's blocks back into the three render buckets, order preserved. */
 export function splitChunk(chunk: SectionBlock[]) {
   const issues: { title: string; state: ChecklistItemState }[] = []
-  const evidence: { title: string; state: ChecklistItemState }[] = []
-  const passes: string[] = []
+  const evidence: (PassRow & { state: ChecklistItemState })[] = []
+  const passes: PassRow[] = []
   for (const b of chunk) {
     if (b.kind === 'issue') issues.push({ title: b.title, state: b.state })
-    else if (b.kind === 'evidence') evidence.push({ title: b.title, state: b.state })
-    else passes.push(b.title)
+    else if (b.kind === 'evidence') evidence.push({ title: b.title, state: b.state, note: b.note })
+    else passes.push({ title: b.title, note: b.note })
   }
   return { issues, evidence, passes }
 }
@@ -131,10 +139,11 @@ export function blockMm(b: SectionBlock, narrow = false): number {
   if (b.kind === 'evidence') {
     let h = 12 // compact card chrome
     h += textMm(itemComment(b.state), chars)
+    if (b.note) h += PASS_NOTE_MM
     h += photoRowsMm(b.state.photos?.length, across)
     return h + 4
   }
-  return 9 // one pass row
+  return b.note ? 9 + PASS_NOTE_MM : 9 // one pass row
 }
 
 /** A whole chunk's height, with the header its "Checks passed" list opens with. */
