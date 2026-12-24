@@ -11,7 +11,7 @@ type PaintState = Record<string, ChecklistItemState>
 /**
  * Per-panel paint condition map (brief section B). Not scored — purely records
  * Original / Cosmetic / Re-Painted / Faded for the customer's colour-coded
- * diagram. Any panel that isn't Original needs a photo. Stored under the
+ * diagram. Any panel that isn't Original can have photos. Stored under the
  * reserved `exterior-paint` checklist key.
  */
 export function ExteriorPaintEditor({
@@ -70,9 +70,9 @@ export function ExteriorPaintEditor({
                 </div>
               </div>
               {current && current !== 'original' && (
-                <div className="mt-1 rounded-input border border-dashed border-accent p-2.5">
-                  <p className={cn('mb-1.5 text-xs font-semibold', photos.length ? 'text-pass' : 'text-attention')}>
-                    {photos.length ? 'Photo added' : 'Photo required'} · {panel.label}
+                <div className="mt-1 rounded-input border border-dashed border-border p-2.5">
+                  <p className={cn('mb-1.5 text-xs font-semibold', photos.length ? 'text-pass' : 'text-text-secondary')}>
+                    {photos.length ? 'Photo added' : 'Add a photo (optional)'} · {panel.label}
                   </p>
                   <PhotoUploader
                     reportId={reportId}

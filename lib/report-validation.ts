@@ -1,7 +1,7 @@
 import type { InspectionReport } from './report-types'
 import { getPackage, getTemplate } from './report-templates'
 import { computeCounts, itemStatus, isIssue } from './report-utils'
-import { evidencePhotos, itemsOf, panelsMissingPhoto } from './report-items'
+import { evidencePhotos, itemsOf } from './report-items'
 
 export interface ValidationResult {
   ok: boolean
@@ -18,7 +18,7 @@ const TYRE_ITEMS = new Set(['tyre-fl', 'tyre-fr', 'tyre-rl', 'tyre-rr'])
  *   • Every Minor / Major issue needs at least one evidence photo (incl. the
  *     endoscopic evidence section; Accident History is exempt — it's a records
  *     search, not a physical finding). A rim's tyre photo counts as the rim's.
- *   • Every panel marked Cosmetic, Re-Painted or Faded needs a photo.
+ *     Paint photos are optional: a panel without one is only on the paint map.
  *   • A custom issue (Minor/Major with no common fault selected) needs a note.
  *   • Tyre items, once graded, need manufacturer, date code and a photo.
  *   • Recommendation + inspector notes are required where the package enables them.
@@ -88,8 +88,6 @@ export function validateForCompletion(report: InspectionReport): ValidationResul
       }
     }
   }
-  const paint = panelsMissingPhoto(checklist)
-  if (paint.length > 0) errors.push(`Add a paint photo for: ${paint.join(', ')}.`)
   if (missingPhotos > 0) {
     errors.push(
       `${missingPhotos} issue${missingPhotos > 1 ? 's' : ''} need at least one evidence photo.`,

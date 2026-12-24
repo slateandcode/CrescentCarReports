@@ -69,12 +69,3 @@ export function paintPhotos(checklist: ChecklistData | null | undefined): PaintP
     return (photos ?? []).map((photo) => ({ photo, condition, label: photo.caption?.trim() || `${panel.label} ${what}` }))
   })
 }
-
-/** Panels marked as not original with no photo yet, by name. */
-export function panelsMissingPhoto(checklist: ChecklistData | null | undefined): string[] {
-  const state = checklist?.[PAINT_SECTION_ID] ?? {}
-  return PAINT_PANELS.filter((p) => {
-    const s = state[p.id]
-    return s?.paint && s.paint !== 'original' && !s.photos?.length
-  }).map((p) => p.label)
-}
