@@ -22,6 +22,9 @@ export type JobStatus = 'done' | 'upcoming' | 'cancelled'
 /** One job and what it earned. */
 export interface JobRow {
   id: string
+  /** Its booking (the reference the customer has), and every report on the car. */
+  bookingId: string | null
+  reportIds: string[]
   /** YYYY-MM-DD */
   date: string
   /** Start, minutes from midnight; null when the job has no booked time. */

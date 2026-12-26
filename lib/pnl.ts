@@ -8,7 +8,13 @@ import { dubaiToday, getFixedCostLines, getOperatingCostTotals, getOperatingCost
 import { B2B_IDS, getB2BInvoices, getB2BJobs, getCustomerInvoiceLines, isB2B } from '@/lib/alpha'
 import { getCashData, sumAmount } from '@/lib/cash'
 import { getPayrollForecastBasis, getPayrollPartsByMonth, payrollPartsIn, type ForecastPerson, type PayParts } from '@/lib/payroll'
-import { jobSourceOf, type JobSource } from '@/lib/jobs-types'
+import { JOB_SOURCES, jobSourceOf, type JobRow, type JobSource } from '@/lib/jobs-types'
+import { getBookedJobs, getJobs } from '@/lib/jobs'
+import { getAlaanHalves } from '@/lib/alaan'
+import { halfKey } from '@/lib/alaan-types'
+import { lineOfDay } from '@/lib/marketing-halves'
+import { B2B_ACCOUNTS } from '@/lib/b2b-accounts'
+import type { HomeBar, HomeDetail, HomeJob, HomePayment, JobCosts } from '@/lib/home-types'
 import { CATEGORIES, type CostCategory } from '@/components/operating-costs/categories'
 
 /**
@@ -267,6 +273,9 @@ interface RevenueJob {
   source: SourceKey
   /** The gateway's fee on its card payment. */
   fee: number
+  /** What it is: its booking, else the report it priced (a B2B car: every report on it). */
+  bookingId: string | null
+  reportIds: string[]
 }
 
 interface BookingRow {
@@ -382,6 +391,8 @@ function bookingPackage(b: BookingRow): MixKey {
 interface Receipt {
   date: string
   amount: number
+  /** What was paid: a booking (a deposit job's two payments apart), a report's own invoice, or a B2B invoice whole. */
+  of: { bookingId: string; part?: 'deposit' | 'balance' } | { reportId: string } | { invoiceId: string }
 }
 
 const DUBAI_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dubai' })
@@ -400,7 +411,8 @@ const DUBAI_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dubai' })
 function bookingReceipts(b: BookingRow, alphaReports: Set<string>, invoicePaidAt: Map<string, string | null>): Receipt[] {
   if (b.booking_status === 'cancelled' || b.booking_status === 'pending_payment') return []
   if ((b.report_id && alphaReports.has(b.report_id)) || isB2B(b.customer_source)) return []
-  const on = (at: string | null | undefined, amount: number): Receipt[] => (at && amount > 0 ? [{ date: DUBAI_DAY.format(new Date(at)), amount }] : [])
+  const on = (at: string | null | undefined, amount: number, part?: 'deposit' | 'balance'): Receipt[] =>
+    at && amount > 0 ? [{ date: DUBAI_DAY.format(new Date(at)), amount, of: { bookingId: b.id, ...(part ? { part } : {}) } }] : []
   if (b.payment_method === 'invoice') return on((b.report_id && invoicePaidAt.get(b.report_id)) || null, bookingAmount(b))
   if (b.payment_status !== 'paid' && b.payment_status !== 'manual') return []
   if (b.payment_method === 'cash') return on(b.cash_collected_at, bookingAmount(b))
@@ -408,9 +420,9 @@ function bookingReceipts(b: BookingRow, alphaReports: Set<string>, invoicePaidAt
   const first = b.paid_at ?? (b.inspection_date ? `${b.inspection_date}T12:00:00+04:00` : null)
   if (b.payment_method === 'deposit' && b.balance_paid_at) {
     const deposit = Math.min(amount, Number(b.deposit_aed ?? 0))
-    return [...on(first, deposit), ...on(b.balance_paid_at, round2(amount - deposit))]
+    return [...on(first, deposit, 'deposit'), ...on(b.balance_paid_at, round2(amount - deposit), 'balance')]
   }
-  return on(first, amount)
+  return on(first, amount, b.payment_method === 'deposit' ? 'deposit' : undefined)
 }
 
 async function readRevenueJobs(today: string): Promise<RevenueJob[]> {
@@ -431,28 +443,28 @@ async function readRevenue(today: string): Promise<{ jobs: RevenueJob[]; receipt
   for (const b of bookings) {
     if (!bookingCounts(b, today, alphaReports)) continue
     const amount = bookingAmount(b)
-    jobs.push({ date: b.inspection_date, amount, pkg: bookingPackage(b), source: bookingSource(b), fee: round2(cardFeeOf(cardPaidOf(b as Parameters<typeof cardPaidOf>[0], amount))) })
+    jobs.push({ date: b.inspection_date, amount, pkg: bookingPackage(b), source: bookingSource(b), fee: round2(cardFeeOf(cardPaidOf(b as Parameters<typeof cardPaidOf>[0], amount))), bookingId: b.id, reportIds: b.report_id ? [b.report_id] : [] })
   }
   for (const j of alphaJobs) {
     if (j.date > today) continue
-    jobs.push({ date: j.date, amount: j.amount, pkg: j.account, source: j.account, fee: 0 })
+    jobs.push({ date: j.date, amount: j.amount, pkg: j.account, source: j.account, fee: 0, bookingId: null, reportIds: j.reportIds ?? [j.reportId] })
   }
   // A customer invoice prices a report that has no booking; one with a booking is counted above.
   const booked = new Set(bookings.filter((b) => b.report_id && b.booking_status !== 'cancelled').map((b) => b.report_id!))
   for (const l of invoiced) {
     if (booked.has(l.reportId) || alphaReports.has(l.reportId) || !l.date || l.date > today) continue
     const pkg: MixKey = l.packageType === 'premium' || l.packageType === 'comprehensive' ? 'premium' : l.packageType === 'standard' ? 'standard' : 'other'
-    jobs.push({ date: l.date, amount: l.amount, pkg, source: 'other', fee: 0 })
+    jobs.push({ date: l.date, amount: l.amount, pkg, source: 'other', fee: 0, bookingId: null, reportIds: [l.reportId] })
   }
 
   const invoicePaidAt = new Map(invoiced.map((l) => [l.reportId, l.paidAt]))
   const receipts = bookings.flatMap((b) => bookingReceipts(b, alphaReports, invoicePaidAt))
   // B2B batches, whole, on the day they were marked paid.
   for (const i of batches) {
-    if (i.status === 'paid' && i.paid_at) receipts.push({ date: DUBAI_DAY.format(new Date(i.paid_at)), amount: Number(i.total_aed) })
+    if (i.status === 'paid' && i.paid_at) receipts.push({ date: DUBAI_DAY.format(new Date(i.paid_at)), amount: Number(i.total_aed), of: { invoiceId: i.id } })
   }
   for (const l of invoiced) {
-    if (l.paidAt && !booked.has(l.reportId) && !alphaReports.has(l.reportId)) receipts.push({ date: DUBAI_DAY.format(new Date(l.paidAt)), amount: l.amount })
+    if (l.paidAt && !booked.has(l.reportId) && !alphaReports.has(l.reportId)) receipts.push({ date: DUBAI_DAY.format(new Date(l.paidAt)), amount: l.amount, of: { reportId: l.reportId } })
   }
   return { jobs, receipts }
 }
@@ -750,7 +762,9 @@ export { getFirstActivityMonth as getFirstPnlMonth } from '@/lib/overview'
  * overview with `withHomeMoney`. Lives here (not in lib/overview.ts) because
  * this module already imports the overview.
  */
-export async function getHomeMoney(period: Period) {
+export const getHomeMoney = async (period: Period) => (await homeWorld(period)).money
+
+async function homeWorld(period: Period) {
   const today = dubaiToday()
   const curMonth = today.slice(0, 7)
   const last = addYm(period.end.slice(0, 7), -1)
@@ -761,13 +775,16 @@ export async function getHomeMoney(period: Period) {
   const windowStart = `${months[0]}-01`
 
   const payFrom = earliest([windowStart, period.start, period.previous?.start ?? windowStart])
-  const [{ jobs, receipts }, spend, op, opPrev, opYears, pay] = await Promise.all([
+  // A month's bars carry each day's own job costs, so they need its jobs.
+  const byDay = buckets.length > 0 && buckets[0].key.length === 10
+  const [{ jobs, receipts }, spend, op, opPrev, opYears, pay, monthJobs] = await Promise.all([
     readRevenue(today),
     getSpend(earliest([windowStart, period.start, period.previous?.start ?? windowStart]), [period.end, nextMonthStart(last)].sort().reverse()[0]),
     getOperatingCostTotals(period.start, period.end),
     period.previous ? getOperatingCostTotals(period.previous.start, period.previous.end) : Promise.resolve(null),
     Promise.all(years.map((y) => getOperatingCostsByMonth(y))),
     getPayrollPartsByMonth(payFrom?.slice(0, 7) ?? null, [addYm(period.end.slice(0, 7), -1), last].sort().reverse()[0]),
+    byDay ? costedJobs(buckets[0].start, period.end) : [],
   ])
   const opOf = new Map(opYears.flat().map((o) => [o.month, o.totals]))
   const linesFor = (start: string | null, end: string, o: OperatingCostTotals) =>
@@ -790,25 +807,46 @@ export async function getHomeMoney(period: Period) {
     }
     return acc
   }
-  // Month view: revenue on its inspection day; the month's costs (salaries,
-  // marketing, running costs) spread evenly over its days so far — the daily
-  // bars add up to the month's net profit, and a day without jobs shows its cost.
-  const days = buckets.length > 0 && buckets[0].key.length === 10
-  const elapsed = days ? Math.max(1, buckets.filter((b) => !b.future).length) : 1
-  const costPerDay = days && hasMoney(current) ? current.totalCosts / elapsed : 0
+  // Month view: revenue on its inspection day, less what that day's jobs cost
+  // (fuel, commission, card fee, Salik & parking) and an even share of every
+  // other cost of the month (salaries, marketing, running costs) over its days
+  // so far. The daily bars add up to the month's net profit, and a day without
+  // jobs shows its share.
+  const past = buckets.filter((b) => !b.future)
+  const elapsed = byDay ? Math.max(1, past.length) : 1
+  /** What a bar's jobs cost by themselves. */
+  const directIn = (list: CostedJob[], b: { start: string; end: string }): JobCosts => ({ ...sumCosts(list.filter((j) => inRange(j.date, b.start, b.end))), cardFee: sumJobs(jobs, b.start, b.end).fees })
+  const monthDirect = byDay ? totalCost(directIn(monthJobs, { start: buckets[0].start, end: past.at(-1)?.end ?? buckets[0].start })) : 0
+  /** `list`: the period's jobs. */
+  const barOf = (b: (typeof buckets)[number], list: CostedJob[]): HomeBar | null => {
+    if (b.future) return null
+    const l = byDay ? current : linesFor(b.start, b.end, opBetween(b.start, b.end))
+    if (!hasMoney(l)) return null
+    const direct = directIn(list, b)
+    const over = byDay ? elapsed : 1
+    const own = byDay ? monthDirect : totalCost(direct)
+    const salaries = l.payrollParts ? l.payrollParts.base + l.payrollParts.adjustments : 0
+    const revenue = round2(sumJobs(jobs, b.start, b.end).revenue)
+    return {
+      revenue,
+      netProfit: round2(revenue - totalCost(direct) - (l.totalCosts - own) / over),
+      cars: list.filter((j) => j.reported && inRange(j.date, b.start, b.end)).length,
+      direct,
+      // Running costs are whatever is left, so the lines always add up to the net profit.
+      shared: { marketing: l.marketing / over, salaries: salaries / over, running: (l.totalCosts - own - l.marketing - salaries) / over },
+    }
+  }
   const receivedIn = (start: string | null, end: string) => round2(receipts.filter((r) => inRange(r.date, start, end)).reduce((a, r) => a + r.amount, 0))
   const chart = buckets.map((b) => {
-    if (b.future) return { key: b.key, revenue: null, netProfit: null }
-    if (days) {
-      if (!hasMoney(current)) return { key: b.key, revenue: null, netProfit: null }
-      const revenue = round2(sumJobs(jobs, b.start, b.end).revenue)
-      return { key: b.key, revenue, netProfit: round2(revenue - costPerDay) }
+    if (byDay || b.future) {
+      const bar = barOf(b, monthJobs)
+      return { key: b.key, revenue: bar?.revenue ?? null, netProfit: bar?.netProfit ?? null }
     }
     const l = linesFor(b.start, b.end, opBetween(b.start, b.end))
     return hasMoney(l) ? { key: b.key, revenue: l.revenue, netProfit: l.netProfit } : { key: b.key, revenue: null, netProfit: null }
   })
 
-  return {
+  const money = {
     chart,
     /** Money received in the period, by payment date — the Revenue chart's other view. */
     received: { total: receivedIn(period.start, period.end), byBucket: new Map(buckets.map((b) => [b.key, b.future ? null : receivedIn(b.start, b.end)])) },
@@ -821,6 +859,178 @@ export async function getHomeMoney(period: Period) {
       return { key: m, lines: hasMoney(l) ? l : null }
     }),
   }
+  return { money, jobs, receipts, buckets, byDay, monthJobs, barOf }
+}
+
+type CostedJob = JobRow & { extras: number }
+/** The jobs of [start, end) that cost something (done) or were paid for, with their share of Salik & parking. */
+async function costedJobs(start: string, end: string): Promise<CostedJob[]> {
+  const [rows, halves] = await Promise.all([getJobs({ start, end }), getAlaanHalves(start.slice(0, 7), addYm(end.slice(0, 7), end.endsWith('-01') ? -1 : 0))])
+  const perCar = new Map(halves.map((h) => [halfKey(h.ym, h.line), h.extrasPerCar]))
+  return rows
+    .filter((j) => j.status !== 'cancelled')
+    .map((j) => ({
+      ...j,
+      // Not driven yet: its estimated fuel and commission aren't costs so far.
+      ...(j.status === 'done' ? {} : { km: 0, fuel: 0, commission: 0 }),
+      extras: j.reported ? (perCar.get(halfKey(j.date.slice(0, 7), lineOfDay(j.date))) ?? 0) : 0,
+    }))
+}
+const sumCosts = (list: CostedJob[]) => ({
+  fuel: list.reduce((a, j) => a + j.fuel, 0),
+  commission: list.reduce((a, j) => a + (j.commission ?? 0), 0),
+  extras: list.reduce((a, j) => a + j.extras, 0),
+})
+const totalCost = (c: JobCosts) => c.fuel + c.commission + c.cardFee + c.extras
+
+const METHODS: Record<string, string> = {
+  'Paid by card': 'Card link',
+  'Cash collected': 'Cash',
+  'Cash on the day': 'Cash',
+  'Deposit and balance paid': 'Deposit and balance',
+  'Deposit paid, balance due': 'Deposit',
+  'No price recorded': 'No price',
+  'Not paid yet': 'Not paid yet',
+}
+const methodOf = (pay: string) => METHODS[pay] ?? pay
+const sourceLabel = (s: SourceKey) => JOB_SOURCES.find((x) => x.key === s)?.label ?? 'Other'
+
+/**
+ * Everything behind Home's two charts for a period: every job on its inspection
+ * day with its own costs, every payment on the day it came in, and each bar's
+ * profit and loss. Same reads and rules as getHomeMoney, so a pop-up always adds
+ * up to the bar that opened it. CEO only (it holds commission).
+ */
+export async function getHomeDetail(period: Period): Promise<HomeDetail> {
+  const w = await homeWorld(period)
+  const start = w.buckets[0].start
+  const end = w.buckets.at(-1)!.end
+  const costed = w.byDay ? w.monthJobs : await costedJobs(start, end)
+  const revenue = w.jobs.filter((j) => inRange(j.date, start, end))
+  const receipts = w.receipts.filter((r) => inRange(r.date, start, end))
+  const [others, batches, refs] = await Promise.all([
+    getBookedJobs([
+      ...new Set(
+        [...receipts.flatMap((r) => ('bookingId' in r.of ? [r.of.bookingId] : [])), ...revenue.flatMap((j) => (j.bookingId ? [j.bookingId] : []))].filter((id) => !costed.some((c) => c.bookingId === id)),
+      ),
+    ]),
+    getB2BInvoices(),
+    reportRefs(costed.flatMap((j) => j.reportIds.slice(0, 1))),
+  ])
+  const byBooking = new Map(costed.flatMap((j) => (j.bookingId ? [[j.bookingId, j] as const] : [])))
+  const byReport = new Map(costed.flatMap((j) => j.reportIds.map((id) => [id, j] as const)))
+  const otherOf = new Map(others.map((o) => [o.id, o]))
+  const paidBooking = new Map<string, string>()
+  const paidReport = new Map<string, string>()
+  for (const r of w.receipts) {
+    if ('bookingId' in r.of && !paidBooking.has(r.of.bookingId)) paidBooking.set(r.of.bookingId, r.date)
+    else if ('reportId' in r.of) paidReport.set(r.of.reportId, r.date)
+  }
+  const paidOn = (bookingId: string | null, reportIds: string[]) => (bookingId && paidBooking.get(bookingId)) || reportIds.map((id) => paidReport.get(id)).find(Boolean) || null
+  const refOf = (j: CostedJob) => refs.get(j.reportIds[0]) ?? j.bookingId ?? '–'
+  const line = (j: CostedJob) => ({
+    ref: refOf(j),
+    customer: j.customer,
+    car: j.car,
+    pkg: j.pkg,
+    area: j.area,
+    source: sourceLabel(j.source),
+    inspector: j.inspector,
+    method: methodOf(j.pay),
+    b2b: isB2B(j.source),
+    date: j.date,
+    paidOn: paidOn(j.bookingId, j.reportIds),
+  })
+
+  // Each revenue line on its job; a job that brought nothing in still shows what it cost.
+  const got = new Map<string, { amount: number; fee: number }>()
+  const jobs: HomeJob[] = []
+  for (const r of revenue) {
+    const j = (r.bookingId && byBooking.get(r.bookingId)) || r.reportIds.map((id) => byReport.get(id)).find(Boolean)
+    if (j) {
+      const g = got.get(j.id)
+      got.set(j.id, { amount: (g?.amount ?? 0) + r.amount, fee: (g?.fee ?? 0) + r.fee })
+      continue
+    }
+    const o = r.bookingId ? otherOf.get(r.bookingId) : undefined
+    jobs.push({
+      id: `${r.bookingId ?? r.reportIds[0]}`,
+      ref: r.bookingId ?? '–',
+      customer: o?.customer ?? 'Customer',
+      car: o?.car ?? 'Vehicle not entered',
+      pkg: o?.pkg ?? MIX_LABELS[r.pkg],
+      area: o?.area ?? '–',
+      source: sourceLabel(r.source),
+      inspector: o?.inspector ?? 'Unassigned',
+      method: o ? methodOf(o.pay) : 'Invoice',
+      b2b: isB2B(r.source),
+      date: r.date,
+      paidOn: paidOn(r.bookingId, r.reportIds),
+      amount: r.amount,
+      cardFee: r.fee,
+      fuel: 0,
+      commission: 0,
+      extras: 0,
+      km: 0,
+      inspected: false,
+    })
+  }
+  for (const j of costed) {
+    const g = got.get(j.id)
+    if (!g && j.status !== 'done') continue
+    jobs.push({ id: j.id, ...line(j), amount: g?.amount ?? 0, cardFee: g?.fee ?? 0, fuel: j.fuel, commission: j.commission ?? 0, extras: j.extras, km: j.km, inspected: j.reported })
+  }
+
+  const payments: HomePayment[] = receipts.map((r, i) => {
+    const base = { id: `${i}`, paidOn: r.date, amount: r.amount }
+    if ('invoiceId' in r.of) {
+      const id = r.of.invoiceId
+      const inv = batches.find((x) => x.id === id)
+      const account = isB2B(inv?.kind) ? inv.kind : 'alpha'
+      const day = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
+      return {
+        ...base,
+        ref: inv?.invoice_number ?? '–',
+        customer: inv?.customer_name ?? B2B_ACCOUNTS[account].customerName,
+        car: inv ? `Inspections ${day(inv.period_from)} – ${day(inv.period_to)}` : 'Inspections',
+        pkg: inv?.invoice_number ?? 'Invoice',
+        area: '–',
+        source: sourceLabel(account),
+        inspector: 'Business invoices',
+        method: 'Invoice',
+        b2b: true,
+        date: null,
+      }
+    }
+    const j = 'bookingId' in r.of ? byBooking.get(r.of.bookingId) : byReport.get(r.of.reportId)
+    const part = 'bookingId' in r.of ? r.of.part : undefined
+    const method = part === 'deposit' ? 'Deposit' : part === 'balance' ? 'Balance' : null
+    if (j) return { ...base, ...line(j), paidOn: r.date, method: method ?? methodOf(j.pay) }
+    const o = 'bookingId' in r.of ? otherOf.get(r.of.bookingId) : undefined
+    return {
+      ...base,
+      ref: o?.id ?? '–',
+      customer: o?.customer ?? 'Customer invoice',
+      car: o?.car ?? 'Vehicle not entered',
+      pkg: o?.pkg ?? 'Inspection',
+      area: o?.area ?? '–',
+      source: sourceLabel(o?.source ?? 'other'),
+      inspector: o?.inspector ?? 'Unassigned',
+      method: method ?? (o ? methodOf(o.pay) : 'Invoice'),
+      b2b: false,
+      date: o?.date ?? null,
+    }
+  })
+  return { jobs, payments, bars: Object.fromEntries(w.buckets.flatMap((b) => { const bar = w.barOf(b, costed); return bar ? [[b.key, bar]] : [] })) }
+}
+
+/** Report references (CCR-…) by report id. */
+async function reportRefs(ids: string[]): Promise<Map<string, string>> {
+  if (!ids.length || IS_DEMO) return new Map()
+  const supabase = await createClient()
+  const chunks = Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => ids.slice(i * 100, i * 100 + 100))
+  const rows = await Promise.all(chunks.map((c) => supabase.from('inspection_reports').select('id, report_reference').in('id', c)))
+  return new Map(rows.flatMap((r) => ((r.data as { id: string; report_reference: string }[] | null) ?? []).map((x) => [x.id, x.report_reference])))
 }
 
 /** Home overview + its money (getHomeMoney) → the numbers OwnerHome renders. */

@@ -120,7 +120,7 @@ export function chartBuckets(period: Period, today = dubaiTodayIso()): ChartBuck
       out.push({
         key: d,
         label: String(dt.getUTCDate()),
-        title: dt.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }),
+        title: dt.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).replace(',', ''),
         start: d,
         end: plusDays(d, 1),
         future: d > today,
@@ -198,6 +198,27 @@ export function lifetimeValue(o: HomeOverview): { revenue: number | null; netPro
     revenue: averagePrice === null ? null : r2(averagePrice * perCustomer),
     netProfit: profitPerJob === null ? null : r2(profitPerJob * perCustomer),
   }
+}
+
+/**
+ * Profit, margin, the cost per inspection and the profit lifetime value need a
+ * half month's ad spend and Alaan spend: while either is missing from the
+ * period, they stay blank rather than too good (client handover, Dec 2026).
+ * `months`: the YYYY-MM with a half still missing.
+ */
+export function withMissingSpend(home: HomeOverview, months: string[]): HomeOverview {
+  if (!months.length) return home
+  const { period } = home
+  const within = (start: string | null, end: string) => months.some((m) => (start === null || `${m}-01` >= start) && `${m}-01` < end)
+  // The lifetime value is all time, so any missing half holds it back.
+  const out = { ...home, lifetime: { ...home.lifetime, profitPerJob: null } }
+  const blank: Metric = { value: null, previous: null, spark: home.netProfit.spark }
+  if (within(period.start, period.end)) {
+    return { ...out, netProfit: blank, margin: { ...blank, spark: home.margin.spark }, perCar: { ...home.perCar, marketing: null, payroll: null, running: null, profit: null }, chart: home.chart.map((p) => ({ ...p, netProfit: null })) }
+  }
+  // Nothing to compare with while the period before is incomplete.
+  if (period.previous && within(period.previous.start, period.previous.end)) return { ...out, netProfit: { ...home.netProfit, previous: null }, margin: { ...home.margin, previous: null } }
+  return out
 }
 
 /** All-time money (getHomeMoney on the All time period) → the lifetime tiles. */

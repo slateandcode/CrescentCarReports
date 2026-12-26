@@ -21,11 +21,13 @@ export function RevenueBars({
   inspected,
   received,
   bars,
+  onPick,
 }: {
   subtitle: string
   inspected: number | null
   received: number | null
   bars: { key: string; label: string; title: string; inspected: number | null; received: number | null }[]
+  onPick?: (key: string, basis: Basis) => void
 }) {
   const [basis, setBasis] = useState<Basis>('received')
   return (
@@ -36,6 +38,7 @@ export function RevenueBars({
       footnote={OPTIONS.find((o) => o.value === basis)!.note}
       color="chart-1"
       months={bars.map((b) => ({ key: b.key, label: b.label, title: b.title, value: b[basis], active: true }))}
+      onPick={onPick && ((key) => onPick(key, basis))}
       control={
         <div className="mb-5 flex w-full rounded-[10px] bg-subtle p-1 sm:inline-flex sm:w-auto" role="group" aria-label="Count revenue by">
           {OPTIONS.map((o) => (

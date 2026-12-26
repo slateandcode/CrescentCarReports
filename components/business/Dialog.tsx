@@ -64,11 +64,14 @@ export function BusinessDialog({
   onClose,
   busy = false,
   footer,
+  actions,
   className,
   children,
 }: {
   title: string
   sub?: React.ReactNode
+  /** Small buttons beside the close button (e.g. previous / next day). */
+  actions?: React.ReactNode
   onClose: () => void
   busy?: boolean
   footer?: React.ReactNode
@@ -109,6 +112,7 @@ export function BusinessDialog({
             </h2>
             {sub && <div className="mt-1 text-[12.5px] leading-snug text-text-muted">{sub}</div>}
           </div>
+          {actions && <div className="flex shrink-0 items-center gap-1">{actions}</div>}
           <button
             type="button"
             onClick={() => !busy && onClose()}

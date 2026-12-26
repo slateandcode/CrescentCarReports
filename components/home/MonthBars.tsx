@@ -52,6 +52,7 @@ export function MonthBars({
   months,
   color,
   height = 200,
+  onPick,
 }: {
   title: string
   /** The chosen period's figure, shown in the header. */
@@ -65,8 +66,10 @@ export function MonthBars({
   months: BarMonth[]
   color: keyof typeof COLOR
   height?: number
+  /** A tap on a bar opens what is behind it. */
+  onPick?: (key: string) => void
 }) {
-  // A month's 28–31 days: thinner gaps, and on phones only every 5th day labelled.
+  // A month's 28–31 days: thinner gaps, every day labelled (on phones in two rows, so they don't touch).
   const dense = months.length > 14
   const [hover, setHover] = useState<number | null>(null)
   const vals = months.map((m) => m.value).filter((v): v is number => v !== null)
@@ -126,9 +129,14 @@ export function MonthBars({
                       type="button"
                       onMouseEnter={() => setHover(i)}
                       onFocus={() => setHover(i)}
-                      onClick={() => setHover(on ? null : i)}
+                      onClick={() => {
+                        if (!onPick) return setHover(on ? null : i)
+                        setHover(i)
+                        onPick(m.key)
+                      }}
+                      data-bar={m.key}
                       aria-label={`${m.title}: ${v === null ? 'no data' : aed(v)}`}
-                      className="relative min-w-0 flex-1 focus:outline-none"
+                      className={cn('relative min-w-0 flex-1 focus:outline-none', onPick && 'cursor-pointer')}
                     >
                       {v !== null && v !== 0 && (
                         <span
@@ -151,16 +159,15 @@ export function MonthBars({
                 })}
               </div>
             </div>
-            <div className={cn('mt-2 flex', dense ? 'gap-[2px] sm:gap-1' : 'gap-1.5 sm:gap-2.5')}>
+            <div className={cn('mt-2 flex', dense ? 'gap-[2px] max-sm:pb-3 sm:gap-1' : 'gap-1.5 sm:gap-2.5')}>
               {months.map((m, i) => {
-                const sparse = dense && i !== 0 && (i + 1) % 5 !== 0
                 return (
                   <span
                     key={m.key}
-                    className={cn('min-w-0 flex-1 text-center font-medium tabular-nums', dense ? 'text-[10px]' : 'text-[11px]', hover === i || m.active ? 'text-text-primary' : 'text-text-secondary')}
+                    className={cn('flex min-w-0 flex-1 justify-center whitespace-nowrap font-medium tabular-nums', dense ? 'text-[9.5px]' : 'text-[11px]', dense && i % 2 === 1 && 'max-sm:translate-y-3', hover === i || m.active ? 'text-text-primary' : 'text-text-secondary')}
                   >
                     {dense ? (
-                      <span className={cn(sparse && 'invisible')}>{m.label}</span>
+                      <span>{m.label}</span>
                     ) : (
                       <>
                         <span className="sm:hidden">{m.label.length === 3 ? m.label.slice(0, 1) : m.label}</span>

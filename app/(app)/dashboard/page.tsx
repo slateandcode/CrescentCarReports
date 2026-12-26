@@ -1,7 +1,8 @@
 import { isCeo, requireUser } from '@/lib/auth'
 import { IS_DEMO } from '@/lib/env'
-import { getFirstActivityMonth, getHomeOverview, loadPeriod, parsePeriod, withLifetimeMoney } from '@/lib/overview'
-import { getCeoTasks } from '@/lib/tasks-db'
+import { getFirstActivityMonth, getHomeOverview, loadPeriod, parsePeriod, withLifetimeMoney, withMissingSpend } from '@/lib/overview'
+import { getMissingSpend, getRoutines } from '@/lib/routines-db'
+import { getOwed, getTeamCash } from '@/lib/owed'
 import { getHomeMoney, withHomeMoney } from '@/lib/pnl'
 import { getMyDay } from '@/lib/my-day'
 import { OwnerHome } from '@/components/home/OwnerHome'
@@ -31,7 +32,7 @@ export default async function DashboardPage({
     // The period floor, the overview and its money (P&L rules) all load in parallel.
     // With no period in the URL, Home opens on the current month like every other page (Ronit, 2026-12-15; it was Year, v456).
     // The lifetime-value tiles always read all time, whatever the period (all time reuses the period's money).
-    const [[period, data], tasks] = await Promise.all([
+    const [[period, data], routines, missing, cash, invoices] = await Promise.all([
       loadPeriod(
         sp,
         getFirstActivityMonth(),
@@ -41,11 +42,17 @@ export default async function DashboardPage({
             return withLifetimeMoney(withHomeMoney(home, money), { revenue: all.current?.revenue ?? null, netProfit: all.current?.netProfit ?? null, pricedJobs: all.pricedJobs })
           }),
       ),
-      getCeoTasks(),
+      getRoutines(session),
+      getMissingSpend(),
+      getTeamCash(),
+      getOwed(),
     ])
     // loadPeriod may hand back data loaded on its unclamped guess (floor 1970-01) — the
     // range the stepper and picker use must be the real one, from the first activity month.
-    return <OwnerHome firstName={firstName} data={{ ...data, period }} tasks={tasks} />
+    const home = withMissingSpend({ ...data, period }, missing.map((m) => m.ym))
+    // Named only where it matters: the months being looked at.
+    const here = missing.filter((m) => (period.start === null || `${m.ym}-01` >= period.start) && `${m.ym}-01` < period.end)
+    return <OwnerHome firstName={firstName} who={id} data={home} routines={routines} missing={here} cash={cash} invoices={invoices} />
   }
 
   const person = previewing ? DEMO_INSPECTOR : { id, name: profile.full_name }

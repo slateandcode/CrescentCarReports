@@ -81,6 +81,34 @@ function payOf(b: BookingRow): string {
   return b.paid_at || b.payment_status === 'paid' ? 'Paid by card' : 'Not paid yet'
 }
 
+const fromBooking = (b: BookingRow) => ({
+  min: hmToMinutes(b.slot_time),
+  customer: b.customer_name || 'Customer',
+  car: [b.car_year, b.car_make, b.car_model].filter(Boolean).join(' ') || 'Vehicle not entered',
+  area: areaOf(b),
+  source: jobSourceOf(b.customer_source),
+  pkg: JOB_TYPE_LABELS[jobTypeOf(b)],
+  pay: payOf(b),
+})
+
+/** The same lines for bookings picked by id, on any date (a payment whose inspection is in another month). */
+export async function getBookedJobs(ids: string[]): Promise<(ReturnType<typeof fromBooking> & { id: string; date: string; inspector: string })[]> {
+  if (!ids.length) return []
+  const line = (b: BookingRow, name: string | null) => ({ id: b.id, date: b.inspection_date, inspector: name ? first(name) : 'Unassigned', ...fromBooking(b) })
+  if (IS_DEMO) {
+    const { demoBookingsState } = await import('./bookings-demo')
+    return demoBookingsState().bookings.filter((b) => ids.includes(b.id)).map((b) => line(b, null))
+  }
+  const supabase = await createClient()
+  const chunks = Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => ids.slice(i * 100, i * 100 + 100))
+  const [rows, people] = await Promise.all([Promise.all(chunks.map((c) => supabase.from('bookings').select(COLS).in('id', c))), supabase.from('inspector_profiles').select('id, full_name')])
+  const names = new Map(((people.data as { id: string; full_name: string }[] | null) ?? []).map((p) => [p.id, p.full_name]))
+  return rows.flatMap((r) => {
+    assertRead('Bookings', r.error)
+    return ((r.data as BookingRow[] | null) ?? []).map((b) => line(b, b.assigned_inspector ? (names.get(b.assigned_inspector) ?? 'Former staff') : null))
+  })
+}
+
 type Base = Omit<JobRow, 'km' | 'fuel' | 'dayKm' | 'dayFuel' | 'dayJobs' | 'rate' | 'estimated' | 'chain' | 'rider' | 'net' | 'commission'> & { commission: number }
 
 /**
@@ -104,16 +132,6 @@ export async function getJobs(range: { start: string | null; end: string; floor?
   const used = new Set<string>()
   const jobs: Base[] = []
 
-  const fromBooking = (b: BookingRow) => ({
-    min: hmToMinutes(b.slot_time),
-    customer: b.customer_name || 'Customer',
-    car: [b.car_year, b.car_make, b.car_model].filter(Boolean).join(' ') || 'Vehicle not entered',
-    area: areaOf(b),
-    source: jobSourceOf(b.customer_source),
-    pkg: JOB_TYPE_LABELS[jobTypeOf(b)],
-    pay: payOf(b),
-  })
-
   const fromCar = (c: LedCar): Base => {
     const linked = c.reportIds.map((id) => byReport.get(id)).filter((b): b is BookingRow => !!b)
     for (const b of linked) used.add(b.id)
@@ -124,6 +142,8 @@ export async function getJobs(range: { start: string | null; end: string; floor?
     const [h, m] = c.completedAt ? DUBAI_HM.format(new Date(c.completedAt)).split(':').map(Number) : []
     return {
       id: c.reportId,
+      bookingId: b?.id ?? null,
+      reportIds: c.reportIds,
       date: c.date,
       // No booking: the time the report was completed.
       min: own?.min ?? (h === undefined ? null : h * 60 + m),
@@ -153,6 +173,8 @@ export async function getJobs(range: { start: string | null; end: string; floor?
     const id = b.assigned_inspector
     jobs.push({
       id: b.id,
+      bookingId: b.id,
+      reportIds: b.report_id ? [b.report_id] : [],
       date: b.inspection_date,
       ...fromBooking(b),
       inspectorId: id,

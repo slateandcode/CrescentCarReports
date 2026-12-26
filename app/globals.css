@@ -357,6 +357,14 @@
 @layer components {
   /* Dark form input shared across the inspector tool. Min height keeps tap
      targets comfortable on a phone. */
+  /* A routine's own colour as text; lighter on the dark theme so it stays readable. */
+  .routine-ink {
+    color: var(--ink);
+  }
+  [data-theme='dark'] .routine-ink {
+    color: color-mix(in srgb, var(--ink) 55%, white);
+  }
+
   .input-base {
     @apply w-full min-h-[44px] rounded-input border border-border bg-card px-3.5 py-2.5 text-text-primary
       placeholder-text-muted transition-colors duration-150;

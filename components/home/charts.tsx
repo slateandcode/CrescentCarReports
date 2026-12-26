@@ -134,7 +134,7 @@ export function StackedBars({ bars, height = 150 }: { bars: StackedBar[]; height
   // A month's days: hairline gaps so 31 bars fit a third-width card.
   const dense = bars.length > 14
   return (
-    <div className={cn('flex items-end', dense ? 'gap-[2px]' : 'gap-1.5 sm:gap-2.5')}>
+    <div className={cn('flex items-end', dense ? 'gap-[2px] pb-3' : 'gap-1.5 sm:gap-2.5')}>
       {bars.map((b, i) => (
         <div key={i} className="flex min-w-0 flex-1 flex-col items-center gap-2" title={b.title}>
           <div className={cn('flex w-full flex-col-reverse gap-0.5 overflow-hidden bg-subtle', dense ? 'rounded-[3px]' : 'rounded-md', bars.length <= 4 && 'max-w-[64px]')} style={{ height }}>
@@ -144,7 +144,7 @@ export function StackedBars({ bars, height = 150 }: { bars: StackedBar[]; height
               ) : null,
             )}
           </div>
-          <span className={cn('h-4 font-medium tabular-nums', dense ? 'text-[10px]' : 'text-[11px]', b.highlight ? 'text-text-primary' : 'text-text-secondary')}>{b.label}</span>
+          <span className={cn('flex h-4 justify-center whitespace-nowrap font-medium tabular-nums', dense ? 'text-[9.5px]' : 'text-[11px]', dense && i % 2 === 1 && 'translate-y-3', b.highlight ? 'text-text-primary' : 'text-text-secondary')}>{b.label}</span>
         </div>
       ))}
     </div>

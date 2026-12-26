@@ -9,6 +9,7 @@ import { cashMonthLabel, dubaiToday, finalizeBlocker, getCashBook, isCashMonth }
 import { MAX_CASH_AED, toCents } from '@/lib/cash-batch'
 import { isFinalized, setMonthClose, type CashSnapshot } from '@/lib/month-close'
 import { syncCloseTasks } from '@/lib/tasks-db'
+import { syncCashStep } from '@/lib/routines-db'
 
 export interface CashResult {
   ok: boolean
@@ -309,7 +310,10 @@ export async function setCashMonthClose(month: string, finalized: boolean): Prom
   const r = await setMonthClose('cash', month, finalized, session!.profile.full_name, snapshot)
   if (!r.ok) return { ok: false, error: r.error }
   // v591: finalizing ticks the month's "Reconcile cash" task on Home; reopening un-ticks it.
-  if (was !== finalized) await syncCloseTasks('cash', month, finalized, isFinalized)
+  if (was !== finalized) {
+    await syncCloseTasks('cash', month, finalized, isFinalized)
+    await syncCashStep(session!.id, month, finalized)
+  }
   revalidateCash()
   revalidatePath('/dashboard')
   revalidatePath('/pnl')
