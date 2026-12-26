@@ -18,13 +18,13 @@ export const BUSINESS_PAGES = [
 ] as const
 
 /**
- * /cash by role (v591): the CEO and the admin see everyone's cash ("Cash
- * control" — only the CEO records receipts); inspectors and trainees see
- * their own ("My cash", reached from their nav, not this menu).
+ * /cash by role (Dec 2026): the CEO sees everyone's cash ("Cash control");
+ * the admin and the inspectors see the cash they hold ("My cash", reached
+ * from their nav, not this menu).
  */
 const CASH_ENTRY: Record<Access, { label: string; sub: string }> = {
   ceo: { label: 'Cash control', sub: 'Receive cash, finalize the month' },
-  manager: { label: 'Cash control', sub: 'Everyone’s cash · view only' },
+  manager: { label: 'My cash', sub: 'Your cash, and cash handed to you' },
   inspector: { label: 'My cash', sub: 'The cash you collected' },
 }
 

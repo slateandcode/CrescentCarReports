@@ -351,10 +351,12 @@ export async function getCashData(opts: { inspectorId?: string; range?: Handover
   const today = dubaiToday()
   const month = opts.month ? parseCashMonth(opts.month, today) : null
   const raw = IS_DEMO ? await readDemo(month) : await readLive({ team: !opts.inspectorId, me: opts.inspectorId ?? null, month })
-  return build(raw, { inspectorId: opts.inspectorId, month, today })
+  // Handed on to a colleague (059): that person holds it now.
+  const passed = await import('./cash-passes').then((m) => m.getPassedHolders()).catch(() => null)
+  return build(raw, { inspectorId: opts.inspectorId, month, today, passed })
 }
 
-function build(raw: Raw, opts: { inspectorId?: string; month: string | null; today: string }): CashData {
+function build(raw: Raw, opts: { inspectorId?: string; month: string | null; today: string; passed?: Map<string, { id: string; name: string }> | null }): CashData {
   const byId = new Map(raw.people.map((p) => [p.id, p]))
   const nameOf = (id: string | null) => {
     if (!id) return null
@@ -377,7 +379,9 @@ function build(raw: Raw, opts: { inspectorId?: string; month: string | null; tod
   for (const lot of raw.lots) {
     const moves = raw.moves.get(lot.id) ?? []
     const collectorId = lot.collectorId ?? 'unknown'
-    for (const h of lotHoldings(collectorId, lot.collected, dubaiDayOf(lot.collectedAt), moves)) {
+    const now = opts.passed?.get(lot.id)
+    for (const lh of lotHoldings(collectorId, lot.collected, dubaiDayOf(lot.collectedAt), moves)) {
+      const h = now ? { ...lh, personId: now.id } : lh
       const stage: Stage = custodyOf(h.personId) === 'inspector' ? 1 : 2
       held.push({
         id: lot.id,
@@ -394,7 +398,7 @@ function build(raw: Raw, opts: { inspectorId?: string; month: string | null; tod
         collected: lot.collected,
         deposit: lot.deposit,
         holderId: h.personId,
-        holderName: nameOf(h.personId) ?? (h.personId === 'unknown' ? 'Unassigned' : 'Unknown'),
+        holderName: nameOf(h.personId) ?? now?.name ?? (h.personId === 'unknown' ? 'Unassigned' : 'Unknown'),
         stage,
         heldSince: h.since,
         availableFrom: h.availableFrom,
@@ -1197,6 +1201,9 @@ export function finalizeBlocker(t: Pick<CashBook['totals'], 'shouldHave' | 'toCo
   return why.length ? why.join(' · ') : null
 }
 
+/** Whole Dubai days since `iso` (never negative). */
+export const daysSince = (iso: string, today: string) => Math.max(0, daysBetween(dubaiDayOf(iso), today))
+
 const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000)
 
 /**
@@ -1309,8 +1316,7 @@ function buildBook(raw: BookRaw, opts: { month: string; today: string; me: strin
       }
     }
     const owed = Math.max(0, round2(lot.amount - received - short))
-    const collectedDay = dubaiDayOf(lot.collectedAt)
-    const ageDays = owed > 0 ? Math.max(0, daysBetween(collectedDay, today)) : null
+    const ageDays = owed > 0 ? daysSince(lot.collectedAt, today) : null
     jobs.push({
       ...base,
       amount: lot.amount,

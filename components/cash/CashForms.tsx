@@ -3,7 +3,7 @@
 import { useCallback, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { Lock, LockOpen } from 'lucide-react'
-import { markCashCollected, receiveCash, setCashMonthClose, undoCashCollected, undoCashReceipt } from '@/app/(app)/cash/actions'
+import { receiveCash, setCashMonthClose } from '@/app/(app)/cash/actions'
 import { toCents, fromCents } from '@/lib/cash-batch'
 import { BusinessDialog, DialogLabel } from '@/components/business/Dialog'
 import { BTN_SECONDARY } from '@/components/business/PageHeader'
@@ -13,64 +13,12 @@ import { cn } from '@/lib/utils'
 const nf0 = new Intl.NumberFormat('en-AE', { maximumFractionDigits: 0 })
 const nf2 = new Intl.NumberFormat('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const num = (v: number) => (Number.isInteger(Math.round(v * 100) / 100) ? nf0 : nf2).format(v)
-/** "AED 479" / "AED 12.50" (CashParts aedExact). */
+/** "AED 479" / "AED 12.50" (CashRow aedExact). */
 const aedx = (v: number) => `AED ${num(v)}`
 const OFFLINE = 'Could not reach the server. Check your connection and try again.'
 
 /** Small text action on a job row: at least 36px tall for a thumb. */
 const ROW_ACTION = 'inline-flex min-h-9 items-center whitespace-nowrap rounded-[10px] px-2.5 text-[12.5px] font-semibold transition-colors'
-
-/**
- * The cash gate's "Mark collected" → confirm the amount → saved. Two steps so
- * a stray tap on a phone can't record money that wasn't taken.
- */
-export function MarkCollectedButton({ bookingId, amount }: { bookingId: string; amount: number }) {
-  const router = useRouter()
-  const [confirming, setConfirming] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [pending, start] = useTransition()
-
-  if (!confirming)
-    return (
-      <button
-        type="button"
-        onClick={() => {
-          setError(null)
-          setConfirming(true)
-        }}
-        className={cn(ROW_ACTION, 'border border-border text-text-primary hover:bg-subtle')}
-      >
-        Mark collected
-      </button>
-    )
-
-  return (
-    <div className="flex flex-col items-end gap-1">
-      <span className="inline-flex flex-wrap items-center justify-end gap-x-2 text-[12.5px]">
-        <span className="text-text-secondary">Taken {aedx(amount)}?</span>
-        <button
-          type="button"
-          disabled={pending}
-          onClick={() =>
-            start(async () => {
-              const r = await markCashCollected(bookingId).catch(() => ({ ok: false, error: OFFLINE }))
-              if (!r.ok) return setError(r.error ?? 'Could not save.')
-              setConfirming(false)
-              router.refresh()
-            })
-          }
-          className={cn(ROW_ACTION, 'bg-chart-1 text-card hover:brightness-110 disabled:opacity-60')}
-        >
-          {pending ? 'Saving…' : 'Confirm'}
-        </button>
-        <button type="button" disabled={pending} onClick={() => setConfirming(false)} className={cn(ROW_ACTION, 'text-text-secondary hover:bg-subtle')}>
-          Cancel
-        </button>
-      </span>
-      {error && <span className="text-[11.5px] font-medium text-fail">{error}</span>}
-    </div>
-  )
-}
 
 /** One owed job, as the Receive dialog lists it (labels pre-formatted on the server). */
 export interface OwedJobView {
@@ -339,102 +287,6 @@ export function RecordJobReceived({ personId, month, bookingId, owed, today }: {
       </span>
       {error && <span className="max-w-[260px] text-right text-[11.5px] font-medium text-fail">{error}</span>}
     </div>
-  )
-}
-
-/** Undo a receipt recorded by mistake (CEO): "Undo" → "Undo receipt?" → done. */
-export function UndoReceiptButton({ receiptId, month }: { receiptId: string; month: string }) {
-  const router = useRouter()
-  const [asking, setAsking] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [pending, start] = useTransition()
-  return (
-    <span className="flex flex-col items-end">
-      <button
-        type="button"
-        disabled={pending}
-        onClick={() => {
-          if (!asking) return setAsking(true)
-          start(async () => {
-            setError(null)
-            const r = await undoCashReceipt(receiptId, month).catch(() => ({ ok: false, error: OFFLINE }))
-            if (!r.ok) {
-              setAsking(false)
-              return setError(r.error ?? 'Could not undo.')
-            }
-            router.refresh()
-          })
-        }}
-        onBlur={() => !pending && setAsking(false)}
-        className={cn(ROW_ACTION, '-mr-2.5', asking ? 'text-fail hover:bg-fail-muted' : 'text-text-secondary hover:bg-subtle hover:text-text-primary')}
-      >
-        {pending ? 'Undoing…' : asking ? 'Undo receipt?' : 'Undo'}
-      </button>
-      {error && <span className="max-w-[220px] text-right text-[11.5px] font-medium text-fail">{error}</span>}
-    </span>
-  )
-}
-
-/** CEO / manager undo for a mistaken "Mark collected", while none of the cash has been received. */
-export function UndoCollectionButton({ bookingId, customer, amount, holderName, collected }: { bookingId: string; customer: string; amount: number; holderName: string | null; collected: string }) {
-  const router = useRouter()
-  const [open, setOpen] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [pending, start] = useTransition()
-  const close = useCallback(() => {
-    setOpen(false)
-    setError(null)
-  }, [])
-
-  const undo = () =>
-    start(async () => {
-      setError(null)
-      const r = await undoCashCollected(bookingId).catch(() => ({ ok: false, error: OFFLINE }))
-      if (!r.ok) return setError(r.error ?? 'Could not undo.')
-      setOpen(false)
-      router.refresh()
-    })
-
-  return (
-    <>
-      <button type="button" onClick={() => setOpen(true)} className={cn(ROW_ACTION, '-mr-2.5 text-text-secondary hover:bg-subtle hover:text-fail')}>
-        Undo collection
-      </button>
-      {open && (
-        <BusinessDialog
-          title="Undo this collection?"
-          sub={`${bookingId} · ${customer}`}
-          onClose={close}
-          busy={pending}
-          footer={
-            <div className="space-y-3">
-              {error && (
-                <p role="alert" className="text-[13px] font-medium text-fail">
-                  {error}
-                </p>
-              )}
-              <div className="flex gap-2.5 sm:justify-end">
-                <button type="button" disabled={pending} onClick={close} className={cn(BTN_SECONDARY, 'flex-1 justify-center sm:flex-none')}>
-                  Keep it
-                </button>
-                <button type="button" disabled={pending} onClick={undo} className="btn-danger flex-[2] px-4 text-[13px] sm:flex-none">
-                  {pending ? 'Undoing…' : 'Undo collection'}
-                </button>
-              </div>
-            </div>
-          }
-        >
-          <div className="space-y-3 text-[13.5px] leading-relaxed text-text-secondary">
-            <p>
-              {aedx(amount)} was marked collected{holderName ? ` by ${holderName}` : ''} on {collected}. Undoing moves the job back to{' '}
-              <span className="font-semibold text-text-primary">not collected</span>
-              {holderName ? `, and ${holderName} no longer has to hand it over` : ''}.
-            </p>
-            <p className="rounded-xl bg-subtle px-3.5 py-2.5 text-[12.5px]">Use this only when “Mark collected” was tapped by mistake and the customer hasn’t actually paid.</p>
-          </div>
-        </BusinessDialog>
-      )}
-    </>
   )
 }
 

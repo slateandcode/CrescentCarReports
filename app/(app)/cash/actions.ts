@@ -175,7 +175,7 @@ const needsMigration = (e: { code?: string; message?: string } | null) =>
   !!e && (e.code === 'PGRST202' || e.code === '42883' || /does not exist|schema cache/i.test(e.message ?? ''))
 
 export interface ReceiveInput {
-  /** Who the cash is received from (they collected it). */
+  /** Who the cash is received from (they have it now). */
   personId: string
   /** The cash month (YYYY-MM) whose jobs it pays off, oldest first. */
   month: string
@@ -191,7 +191,7 @@ export interface ReceiveInput {
 }
 
 const RECEIVE_ERRORS: Record<string, string> = {
-  BAD_FROM: 'Cash is received from the inspector who collected it.',
+  BAD_FROM: 'Cash is received from the person who has it.',
   BAD_AMOUNT: 'Enter the amount actually received.',
   BALANCE_CHANGED: 'Their balance changed meanwhile. Close this and open it again.',
   EXCEEDS_OWED: 'That’s more than they should have for this month.',
@@ -279,6 +279,58 @@ export async function undoCashReceipt(receiptId: string, month: string): Promise
   if (!r.ok) return { ok: false, error: r.code === 'NOT_FOUND' ? 'This receipt was already undone.' : 'Only a receipt recorded here can be undone.' }
   revalidateCash()
   return { ok: true }
+}
+
+// ── Handing cash on (client brief, 22 Dec 2026; migration 059) ──────────────────
+
+const PASS_ID = /^[0-9a-f-]{36}$/i
+const PASS_ERRORS: Record<string, string> = {
+  BAD_RECEIVER: 'That person can’t be handed cash. Refresh and pick again.',
+  NO_JOBS: 'Tick the jobs you are handing over.',
+  NOT_HELD: 'One of these jobs just changed. Refresh and tick them again.',
+  BALANCE_CHANGED: 'The amount just changed. Refresh and try again.',
+  MIXED_MONTHS: 'Hand over one month’s jobs at a time.',
+  MONTH_FINALIZED: 'This month’s cash is already finalized. The CEO can reopen it.',
+  ALREADY_RECEIVED: 'It was already marked received, so it can’t be cancelled.',
+  CANCELLED: 'This handover was cancelled.',
+  NOT_FOUND: 'This handover is no longer there. Refresh the page.',
+  FORBIDDEN: 'Only the team can hand over cash.',
+}
+
+async function passCall(fn: 'create_cash_pass' | 'cancel_cash_pass' | 'receive_cash_pass', args: Record<string, unknown>): Promise<CashResult> {
+  if (!(await getSessionUser())) return { ok: false, error: 'Sign in again to hand over cash.' }
+  if (IS_DEMO) return { ok: false, error: 'Handing over cash isn’t available in the preview.' }
+  const supabase = await createClient()
+  const { error } = await supabase.rpc(fn, args)
+  if (error) {
+    if (needsMigration(error)) return { ok: false, error: 'Handing over cash needs the database update first (migration 059).' }
+    const code = Object.keys(PASS_ERRORS).find((c) => error.message.includes(c))
+    return { ok: false, error: code ? PASS_ERRORS[code] : 'Could not save. Try again.' }
+  }
+  revalidateCash()
+  return { ok: true }
+}
+
+/** The giver hands the ticked jobs to a colleague or the CEO. The cash stays theirs until that person marks it received. */
+export async function handOverCash(input: { toId: string; bookingIds: string[]; expected: number }): Promise<CashResult> {
+  const ids = Array.isArray(input.bookingIds) ? [...new Set(input.bookingIds.map(String))] : []
+  if (!PASS_ID.test(String(input.toId))) return { ok: false, error: PASS_ERRORS.BAD_RECEIVER }
+  if (!ids.length || ids.length > 300 || !ids.every((id) => BOOKING_ID.test(id))) return { ok: false, error: PASS_ERRORS.NO_JOBS }
+  const expected = Number(input.expected)
+  if (!Number.isFinite(expected)) return { ok: false, error: PASS_ERRORS.BALANCE_CHANGED }
+  return passCall('create_cash_pass', { p_to: input.toId, p_booking_ids: ids, p_expected: expected })
+}
+
+/** The giver takes a handover back, only while it is still waiting. */
+export async function cancelCashPass(id: string): Promise<CashResult> {
+  if (!PASS_ID.test(String(id))) return { ok: false, error: PASS_ERRORS.NOT_FOUND }
+  return passCall('cancel_cash_pass', { p_id: id })
+}
+
+/** The receiver has the cash. For the CEO this also records each of its jobs as received. */
+export async function receiveCashPass(id: string): Promise<CashResult> {
+  if (!PASS_ID.test(String(id))) return { ok: false, error: PASS_ERRORS.NOT_FOUND }
+  return passCall('receive_cash_pass', { p_id: id })
 }
 
 /**
