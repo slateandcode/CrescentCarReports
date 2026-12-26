@@ -100,7 +100,7 @@ interface Person {
   is_manager?: boolean | null
 }
 
-export type PackageLabel = 'Premium' | 'Standard' | 'Comprehensive' | 'Alpha' | 'Cash & Cars' | 'Other'
+export type PackageLabel = 'Premium' | 'Supercar' | 'Standard' | 'Comprehensive' | 'Alpha' | 'Cash & Cars' | 'Other'
 
 export interface PayCar {
   reportId: string
@@ -426,6 +426,8 @@ const pkgOf = (r: PayReportRow): PackageLabel =>
     ? 'Alpha'
     : r.report_brand === 'cashandcars'
       ? 'Cash & Cars'
+      : r.package_type === 'supercar'
+      ? 'Supercar'
       : r.package_type === 'premium'
       ? 'Premium'
       : r.package_type === 'standard'

@@ -127,10 +127,10 @@ export function AwaitingCard({ item, today, serverNow, manager }: { item: Awaiti
   const dateTop = at.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).replace(',', '').toUpperCase()
 
   return (
-    <article className={cn('flex min-w-0 flex-col rounded-[14px] border border-l-[6px] p-[9px] pl-2.5', tone)}>
+    <article className={cn('flex min-w-0 scroll-mt-32 flex-col rounded-[14px] border border-l-[6px] p-[9px] pl-2.5', tone)}>
       {/* Who, how they pay, and the state. */}
       <div className="flex items-start gap-[7px]">
-        <Link href={`/bookings/${item.id}`} title={item.holdName && !taken ? followUp : undefined} className="min-w-0 flex-1 truncate pt-0.5 text-[13.5px] font-extrabold text-text-primary hover:underline">
+        <Link href={`/bookings/${item.id}`} title={item.holdName && !taken ? followUp : undefined} className="-my-2 min-w-0 flex-1 truncate py-2.5 text-[13.5px] font-extrabold text-text-primary hover:underline">
           {item.customer}
         </Link>
         <span className="mt-0.5 shrink-0 whitespace-nowrap rounded-full bg-[var(--bk-method-bg)] px-1.5 py-[3px] text-[10px] font-extrabold leading-none text-[var(--bk-method-text)]">{METHOD_BADGE[item.method]}</span>
@@ -157,7 +157,7 @@ export function AwaitingCard({ item, today, serverNow, manager }: { item: Awaiti
       {/* The link (or the transfer reference) in its box. */}
       <div className="mt-2 rounded-[5px] border border-[var(--bk-link-border)] bg-[var(--bk-link-bg)] px-[7px] py-[7px] text-[11px] font-semibold leading-tight text-[var(--bk-link-text)]">
         {linked ? (
-          <a href={paymentLink(item.id)} target="_blank" rel="noreferrer" className="block truncate hover:underline">
+          <a href={paymentLink(item.id)} target="_blank" rel="noreferrer" className="-my-2.5 block truncate py-2.5 hover:underline">
             {paymentLink(item.id)}
           </a>
         ) : item.method === 'bank_transfer' ? (
@@ -226,6 +226,11 @@ export function AwaitingCard({ item, today, serverNow, manager }: { item: Awaiti
               <Phone size={12} /> Contact
             </a>
           )}
+          {linked && (
+            <a href={paymentLink(item.id)} target="_blank" rel="noreferrer" className="inline-flex min-h-[34px] items-center rounded-md border border-[var(--bk-chip-border)] px-2.5 text-[11.5px] font-semibold text-text-primary hover:bg-subtle">
+              View customer&rsquo;s payment page
+            </a>
+          )}
           {/* Preview only: stands in for the customer paying on the link (the website checkout isn't wired to the demo). */}
           {IS_DEMO && manager && linked && !taken && (
             <button
@@ -278,15 +283,8 @@ export function AwaitingCard({ item, today, serverNow, manager }: { item: Awaiti
       )}
       {error && <p className="mt-2 text-[12px] font-medium text-fail">{error}</p>}
 
-      {/* v591 footer: the customer's page; when the link went out. */}
-      <p className="mt-2 flex flex-wrap items-center justify-between gap-x-2 border-t border-[var(--bk-chip-border)] pt-[5px] text-[10.5px] text-[var(--bk-faint)]">
-        <span className="whitespace-nowrap">Link sent {agoText(item.linkSentAt, serverNow)}</span>
-        {linked && (
-          <a href={paymentLink(item.id)} target="_blank" rel="noreferrer" className="-my-2 inline-flex min-h-8 items-center whitespace-nowrap font-bold text-[var(--bk-step-label)] hover:text-text-primary hover:underline">
-            View customer&apos;s payment page →
-          </a>
-        )}
-      </p>
+      {/* When the link went out. */}
+      <p className="mt-2 border-t border-[var(--bk-chip-border)] pt-[5px] text-[10.5px] text-[var(--bk-faint)]">Link sent {agoText(item.linkSentAt, serverNow)}</p>
     </article>
   )
 }

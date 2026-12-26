@@ -42,7 +42,7 @@ const SOURCE_COLOR: Record<string, ChartColor> = {
   referral: 'chart-3',
   other: 'chart-6',
 }
-const PKG_COLOR: Record<string, ChartColor> = { premium: 'chart-1', alpha: 'chart-2', cashandcars: 'chart-5', standard: 'chart-4' }
+const PKG_COLOR: Record<string, ChartColor> = { premium: 'chart-1', supercar: 'chart-3', alpha: 'chart-2', cashandcars: 'chart-5', standard: 'chart-4' }
 
 function delta(m: Metric, points = false): { text: string; tone: 'up' | 'down' | 'flat' } | null {
   if (m.value === null || m.previous === null) return null

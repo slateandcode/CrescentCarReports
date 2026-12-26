@@ -3,7 +3,7 @@
 import { memo, useEffect, useMemo, useRef, useState, useTransition } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
-import { ArrowUpRight, Check, Clock, Home, Loader2, MoreHorizontal, Phone, Receipt, TriangleAlert, X } from 'lucide-react'
+import { ArrowUpRight, Check, Clock, Home, Loader2, MapPin, MoreHorizontal, Phone, Receipt, TriangleAlert, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { ScheduleCardInfo } from '@/lib/bookings-data'
 import { formatMin, type DayBlock, type DayPlan } from '@/lib/scheduling'
@@ -17,10 +17,11 @@ import { ExplainerDialog } from './ProtocolDialog'
 const START = 9 * 60
 const END = 22 * 60 + 30
 const HOUR = 75
-/** A day-off inspector's column (with others on the schedule) — hatched, narrower on a phone. */
+/** A day-off inspector's column (with others on the schedule) — hatched, slimmer on a laptop. */
 const OFF_COL = 132
 const GUTTER = 60
 const COL = 210
+const HOURS = Array.from({ length: Math.floor((END - START) / 60) + 1 }, (_, h) => h)
 const px = (min: number) => ((min - START) / 60) * HOUR
 
 /** Quarter hours a job may be moved to (the engine refuses what the area or the day can't take). */
@@ -62,9 +63,10 @@ export function ScheduleLanes({
   tones?: Record<string, number>
 }) {
   const cols = Math.max(plans.length, 1)
-  const colOf = (off: boolean) => (off && cols > 1 ? `minmax(${OFF_COL}px, 0.8fr)` : `minmax(${COL}px, 1fr)`)
-  const template = plans.length ? `${GUTTER}px ${plans.map((p) => colOf(p.dayOff)).join(' ')}` : `${GUTTER}px minmax(${COL}px, 1fr)`
-  const minWidth = GUTTER + (plans.length ? plans.reduce((w, p) => w + (p.dayOff && cols > 1 ? OFF_COL : COL), 0) : COL)
+  // Phones: two inspectors fill the screen beside the hours and the rest slide in, a lane at a time.
+  const colOf = (off: boolean) => (off && cols > 1 ? 'var(--off)' : 'var(--lane)')
+  const template = plans.length ? `${GUTTER}px ${plans.map((p) => colOf(p.dayOff)).join(' ')}` : `${GUTTER}px var(--lane)`
+  const deskWidth = GUTTER + (plans.length ? plans.reduce((w, p) => w + (p.dayOff && cols > 1 ? OFF_COL : COL), 0) : COL)
 
   const [drag, setDrag] = useState<{ card: CardRef; grab: number } | null>(null)
   const [hover, setHover] = useState<{ lane: string; min: number } | null>(null)
@@ -158,11 +160,14 @@ export function ScheduleLanes({
   )
 
   return (
-    <div className="-mx-4 mt-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+    <div
+      className="-mx-4 mt-4 overflow-x-auto [--lane:calc((100vw_-_60px)/var(--per))] [--off:var(--lane)] [--sheet:calc(60px_+_var(--n)_*_((100vw_-_60px)/var(--per)))] max-sm:snap-x max-sm:snap-mandatory max-sm:[scroll-padding-left:60px] sm:mx-0 sm:[--lane:minmax(210px,1fr)] sm:[--off:minmax(132px,0.8fr)] sm:[--sheet:var(--desk)]"
+      style={{ ['--n' as string]: cols, ['--per' as string]: Math.min(2, cols), ['--desk' as string]: `${deskWidth}px` }}
+    >
       {/* v591: one bordered sheet — a TIME gutter, a pill per inspector, then the hour rows. */}
-      <div className="overflow-hidden rounded-xl border border-[var(--bk-grid-border)] bg-card" style={{ minWidth }}>
+      <div className="overflow-clip border border-[var(--bk-grid-border)] bg-card max-sm:border-x-0 sm:rounded-xl" style={{ minWidth: 'var(--sheet)' }}>
         <div className="grid border-b border-[var(--bk-grid-line)] bg-[var(--bk-grid-head)]" style={{ gridTemplateColumns: template }}>
-          <span className="flex items-center px-2.5 text-[10px] font-black uppercase tracking-[0.08em] text-text-muted">Time</span>
+          <span className="sticky left-0 z-20 flex items-center bg-[var(--bk-grid-head)] px-2.5 text-[10px] font-black uppercase tracking-[0.08em] text-text-muted">Time</span>
           {plans.length === 0 && <span className="px-3 py-3 text-[12.5px] text-text-secondary">No active inspectors.</span>}
           {shown.map((p) => (
             <LaneHead key={p.crew.id} p={p} date={date} month={monthJobs[p.crew.id] ?? 0} tone={tones[p.crew.id]} slim={p.dayOff && cols > 1} />
@@ -170,22 +175,26 @@ export function ScheduleLanes({
         </div>
 
         <div className="relative grid" style={{ gridTemplateColumns: template, height: px(END) + 8 }}>
-          {/* The hour rows: a line across every lane, the hour at the top of its row ("10 AM" — v591). */}
-          {Array.from({ length: Math.floor((END - START) / 60) + 1 }, (_, h) => {
-            const [hh, ap] = formatMinutes(START + h * 60)
-              .replace(':00', '')
-              .split(' ')
-            return (
-              <div key={h} aria-hidden className="pointer-events-none absolute inset-x-0" style={{ top: h * HOUR }}>
-                {h > 0 && <span className="absolute inset-x-0 top-0 h-px bg-[var(--bk-grid-line)]" />}
-                <span className="absolute left-3 top-2 flex items-baseline gap-0.5 leading-none text-text-primary">
-                  <span className="text-[12.5px] font-bold tabular-nums">{hh}</span>
-                  <span className="text-[8.5px] font-semibold uppercase text-text-muted">{ap}</span>
-                </span>
-              </div>
-            )
-          })}
-          <span className="border-r border-[var(--bk-grid-line)] bg-[var(--bk-grid-head)]" />
+          {/* The hour rows: a line across every lane; the hours ("10 AM") stay put while a phone slides the lanes. */}
+          {HOURS.slice(1).map((h) => (
+            <span key={h} aria-hidden className="pointer-events-none absolute inset-x-0 h-px bg-[var(--bk-grid-line)]" style={{ top: h * HOUR }} />
+          ))}
+          <div className="sticky left-0 z-20 border-r border-[var(--bk-grid-line)] bg-[var(--bk-grid-head)]">
+            {HOURS.map((h) => {
+              const [hh, ap] = formatMinutes(START + h * 60)
+                .replace(':00', '')
+                .split(' ')
+              return (
+                <div key={h} aria-hidden className="absolute inset-x-0" style={{ top: h * HOUR }}>
+                  {h > 0 && <span className="absolute inset-x-0 top-0 h-px bg-[var(--bk-grid-line)]" />}
+                  <span className="absolute left-3 top-2 flex items-baseline gap-0.5 leading-none text-text-primary">
+                    <span className="text-[12.5px] font-bold tabular-nums">{hh}</span>
+                    <span className="text-[8.5px] font-semibold uppercase text-text-muted">{ap}</span>
+                  </span>
+                </div>
+              )
+            })}
+          </div>
           {shown.map((p) => (
             <div
               key={p.crew.id}
@@ -322,7 +331,7 @@ function LaneHead({ p, date, month, tone, slim }: { p: DayPlan; date: string; mo
   const training = p.blocks.filter((b) => b.kind === 'job' && b.item?.id.includes('#')).length
   const real = p.jobs - training
   return (
-    <div className={cn('min-w-0 border-l border-[var(--bk-grid-line)] px-3 py-[9px]', p.dayOff && 'bg-[var(--bk-grid-off)]')} title={p.dayOff ? `${p.crew.name} · day off` : undefined}>
+    <div className={cn('min-w-0 snap-start border-l border-[var(--bk-grid-line)] px-3 py-[9px]', p.dayOff && 'bg-[var(--bk-grid-off)]')} title={p.dayOff ? `${p.crew.name} · day off` : undefined}>
       <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <span className={cn('inline-flex min-w-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[12.5px] font-bold', t.pill)}>
           <span className={cn('h-2 w-2 shrink-0 rounded-full', t.dot)} />
@@ -355,9 +364,19 @@ const LaneBlocks = memo(function LaneBlocks({ p, info, tools, manager }: { p: Da
   const races = clusters.filter((c) => c.length > 1)
   const inRace = new Set(races.flat())
   const laneManager = p.crew.alpha
+  // A drive that ends in a wait is one instruction, so it's one block.
+  const blocks: DayBlock[] = []
+  for (let i = 0; i < p.blocks.length; i++) {
+    const b = p.blocks[i]
+    const next = p.blocks[i + 1]
+    if (b.kind === 'drive' && next?.kind === 'wait' && b.endMin === next.startMin) {
+      blocks.push({ ...next, startMin: b.startMin, label: 'Drive, then wait', detail: next.label.replace(/^Wait near (.*) · (\d+) min$/, 'Near $1 · $2 min wait'), warn: b.warn || next.warn })
+      i++
+    } else blocks.push(b)
+  }
   return (
     <>
-      {p.blocks
+      {blocks
         // A pending payment under a confirmed job is hidden here (v398) — it's in Awaiting payment.
         .filter((b) => b.kind !== 'pending' || !p.blocks.some((j) => j.kind === 'job' && j.startMin < b.endMin && b.startMin < j.endMin))
         .filter((b) => !inRace.has(b))
@@ -471,8 +490,8 @@ function MoreButton({ onClick, label, light }: { onClick: (e: React.MouseEvent) 
       type="button"
       onClick={onClick}
       aria-label={label}
-      title="Move, change time, payment link, cancel"
-      className={cn('relative z-[1] -my-2.5 -mr-2 flex h-9 w-8 shrink-0 items-center justify-center rounded-md', light ? 'text-card hover:bg-card/15' : 'text-text-secondary hover:bg-subtle')}
+      title="Change time or inspector, payment link, cancel"
+      className={cn('relative z-[1] -my-3 -mr-3 flex h-11 w-11 shrink-0 items-center justify-center rounded-md', light ? 'text-card hover:bg-card/15' : 'text-text-secondary hover:bg-subtle')}
     >
       <MoreHorizontal size={15} />
     </button>
@@ -480,13 +499,41 @@ function MoreButton({ onClick, label, light }: { onClick: (e: React.MouseEvent) 
 }
 
 /** "✓ Paid" / "AED 300 due": green when there's nothing left to collect, gold while money is still to come in. */
-function PaymentLine({ mark }: { mark: ScheduleCardInfo['payment'] }) {
+function PaymentLine({ mark, wrap = false }: { mark: ScheduleCardInfo['payment']; wrap?: boolean }) {
   const Icon = mark.tone === 'paid' ? Check : mark.tone === 'due' ? Clock : Receipt
   return (
-    <span className={cn('mt-0.5 flex min-w-0 items-center gap-1 text-[11px] font-bold leading-[15px]', mark.tone === 'paid' ? 'text-pass' : mark.tone === 'due' ? 'text-[var(--bk-cal-pend-text)]' : 'text-text-secondary')}>
-      <Icon size={11} strokeWidth={2.75} className="shrink-0" aria-hidden />
-      <span className="truncate">{mark.text}</span>
+    <span className={cn('mt-0.5 flex min-w-0 gap-1 text-[11px] font-bold leading-[15px]', wrap ? 'items-start' : 'items-center', mark.tone === 'paid' ? 'text-pass' : mark.tone === 'due' ? 'text-[var(--bk-cal-pend-text)]' : 'text-text-secondary')}>
+      <Icon size={11} strokeWidth={2.75} className={cn('shrink-0', wrap && 'mt-0.5')} aria-hidden />
+      <span className={wrap ? 'min-w-0 break-words' : 'truncate'}>{mark.text}</span>
     </span>
+  )
+}
+
+/** Where the car is, one tap from the map. */
+function AreaLink({ place, area, onSite, className }: { place: { label?: string; lat?: number | null; lng?: number | null } | undefined; area: string; onSite?: boolean; className?: string }) {
+  const chip = 'relative z-[1] inline-flex min-w-0 items-center gap-1 rounded-md border border-border bg-card px-1.5 py-0.5 text-[11px] font-semibold leading-[14px]'
+  // A walk-in came to the inspector: there is nowhere to drive to.
+  if (onSite) {
+    return (
+      <span className={cn(chip, className)}>
+        <span className="truncate">{area}</span>
+      </span>
+    )
+  }
+  const query = place?.lat != null && place?.lng != null ? `${place.lat},${place.lng}` : [place?.label, area].filter(Boolean).join(', ')
+  return (
+    <a
+      href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`}
+      target="_blank"
+      rel="noreferrer"
+      draggable={false}
+      onClick={(e) => e.stopPropagation()}
+      aria-label={`Open ${area} on the map`}
+      className={cn(chip, 'text-chart-1 hover:underline', className)}
+    >
+      <MapPin size={12} className="shrink-0" aria-hidden />
+      <span className="truncate">{area}</span>
+    </a>
   )
 }
 
@@ -520,7 +567,38 @@ function Block({ b, info, laneId, laneManager, tools, manager }: { b: DayBlock; 
     const b2b = !!info?.job && /alpha|cash/i.test(info.job)
     // The manager's own pending payment: he calls the customer himself, so the number is one tap away.
     const call = unpaid && laneManager && manager && info?.phone ? info.phone : null
-    const content = (
+    // Phones: a lane is half the screen, so the card stacks: time, customer, car, payment, area.
+    const small = (
+      <>
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 pr-9">
+          <span className={cn('shrink-0 text-[15px] font-bold leading-tight tabular-nums', accent)}>{formatMin(b.startMin)}</span>
+        </span>
+        {t.more && (
+          <span className="absolute right-0 top-0 z-[1]">
+            <MoreButton onClick={t.more} label={`Options for ${info?.customer ?? 'this booking'}`} />
+          </span>
+        )}
+        <span className="mt-0.5 block text-[13px] font-bold leading-tight [overflow-wrap:anywhere]">{info?.customer ?? b.label}</span>
+        {info?.vehicle && <span className="block truncate text-[11px] font-medium leading-snug text-text-secondary">{info.vehicle}</span>}
+        {unpaid && (
+          <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10.5px] font-bold leading-tight">
+            <span className="rounded bg-chart-2 px-1.5 py-[2px] text-[8.5px] uppercase leading-none tracking-[0.04em] text-[#3D2C00]">Pending payment</span>
+            {call && (
+              <a href={`tel:${call.replace(/[^\d+]/g, '')}`} aria-label={`Call ${info!.customer}`} className="relative z-[1] -my-2 inline-flex min-h-9 items-center gap-1 font-semibold text-chart-1">
+                <Phone size={11} aria-hidden /> Call
+              </a>
+            )}
+          </span>
+        )}
+        {b.kind === 'job' && info && <PaymentLine mark={info.payment} wrap />}
+        {waiting && <span className="mt-0.5 block text-[10px] font-bold uppercase tracking-[0.04em] text-chart-1">{b.detail ?? 'Paid · waiting'}</span>}
+        <span className="mt-1 flex min-w-0 max-w-full flex-col items-start gap-1">
+          {b2b && <span className="truncate rounded-full bg-text-primary px-2 py-0.5 text-[10px] font-bold text-background">{info!.job}</span>}
+          {b.item?.area && <AreaLink place={b.item.place} area={b.item.area} onSite={b.item.onSite} className="max-w-full" />}
+        </span>
+      </>
+    )
+    const wide = (
       <>
         <span className="flex items-center gap-1.5">
           <span className={cn('min-w-0 flex-1 truncate font-bold leading-tight tabular-nums', short ? 'text-[12.5px]' : 'text-[15px]', accent)}>{formatMin(b.startMin)}</span>
@@ -587,13 +665,16 @@ function Block({ b, info, laneId, laneManager, tools, manager }: { b: DayBlock; 
               )
             )}
             {b.item?.area && (
-              <span className="ml-auto inline-flex min-w-0 items-center gap-1 truncate rounded-md border border-border bg-card px-1.5 text-[10px] font-semibold leading-[14px]" style={{ paddingBlock: unpaid ? 0 : 2 }}>
-                <span className={cn('h-1 w-1 shrink-0 rounded-full', unpaid ? 'bg-chart-2' : 'bg-chart-1')} />
-                <span className="truncate">{b.item.area}</span>
-              </span>
+              <AreaLink place={b.item.place} area={b.item.area} onSite={b.item.onSite} className="ml-auto" />
             )}
           </span>
         )}
+      </>
+    )
+    const content = (
+      <>
+        <div className="flex min-h-0 flex-1 flex-col sm:hidden [&>*]:shrink-0">{small}</div>
+        <div className="hidden sm:contents">{wide}</div>
       </>
     )
     // An inspector sees the picture only: no link into other people's bookings.
@@ -640,9 +721,10 @@ function Block({ b, info, laneId, laneManager, tools, manager }: { b: DayBlock; 
         <span className="min-w-0 flex-1">
           <span className={cn('flex items-center gap-1 truncate text-[11px] font-bold', b.warn ? 'text-fail' : 'text-text-primary')}>
             {height < 30 && <Icon size={10} className="shrink-0" aria-hidden />}
-            <span className="truncate">{b.label}</span>
+            {/* A short bar has room for one line only. */}
+            <span className={cn('min-w-0', height < 44 ? 'truncate' : 'max-sm:whitespace-normal sm:truncate')}>{b.label}</span>
           </span>
-          {height >= 30 && <span className="block truncate text-[10px] text-text-muted tabular-nums">{b.detail ?? `${formatMin(b.startMin)} → ${formatMin(b.endMin)}`}</span>}
+          {height >= 30 && <span className="block text-[10px] text-text-muted tabular-nums max-sm:whitespace-normal sm:truncate">{b.detail ?? `${formatMin(b.startMin)} → ${formatMin(b.endMin)}`}</span>}
         </span>
       )}
     </div>
@@ -658,7 +740,8 @@ function RaceCard({ race, info, laneId, tools, manager }: { race: DayBlock[]; in
   return (
     <div className="absolute inset-x-1.5 z-10 flex flex-col overflow-hidden rounded-xl border-2 border-chart-7/70 bg-card" style={{ top: top + 1, height: height - 2 }} title={`${range(from, to)} · First Paid Wins — neither customer owns this time yet; the first successful payment confirms it`}>
       <p className="truncate bg-chart-7/15 px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.04em] text-text-primary">First Paid Wins · {formatMin(from)}</p>
-      <div className="flex min-h-0 flex-1 divide-x divide-border">
+      {/* Side by side; on a phone's narrow lane, one under the other. */}
+      <div className="flex min-h-0 flex-1 divide-border max-sm:flex-col max-sm:divide-y sm:divide-x">
         {race.map((b) => (
           <RaceHalf key={b.item!.id} b={b} info={info[b.item!.id]} laneId={laneId} tools={tools} manager={manager} />
         ))}
@@ -678,7 +761,7 @@ function RaceHalf({ b, info, laneId, tools, manager }: { b: DayBlock; info?: Sch
         {t.more && <MoreButton onClick={t.more} label={`Options for ${info?.customer ?? 'this booking'}`} />}
       </span>
       <span className="block truncate text-[11px] tabular-nums text-text-secondary">{shortRange(b.startMin, b.endMin)}</span>
-      {info?.vehicle && <span className="block truncate text-[11px] text-text-secondary">{info.vehicle}</span>}
+      {info?.vehicle && <span className="hidden truncate text-[11px] text-text-secondary sm:block">{info.vehicle}</span>}
     </>
   )
   if (!manager) return <div className="min-w-0 flex-1 px-2 py-1">{body}</div>

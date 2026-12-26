@@ -21,7 +21,7 @@ import { isB2B } from './b2b-accounts'
 
 export type PeriodKind = 'month' | 'quarter' | 'year' | 'all'
 /** 'alpha' / 'cashandcars' = a B2B account's car (lib/b2b-accounts.ts). */
-export type HomePackage = 'standard' | 'premium' | 'alpha' | 'cashandcars'
+export type HomePackage = 'standard' | 'premium' | 'supercar' | 'alpha' | 'cashandcars'
 
 interface YM {
   y: number
@@ -444,6 +444,8 @@ function toInspections(rows: ReportRow[]): Inspection[] {
       ? 'cashandcars'
       : g.some((r) => r.report_brand === 'alpha')
         ? 'alpha'
+        : g.some((r) => r.package_type === 'supercar')
+        ? 'supercar'
         : g.some((r) => r.package_type !== 'standard')
           ? 'premium'
           : 'standard',
@@ -583,6 +585,8 @@ export async function getHomeOverview(period: Period): Promise<HomeOverview> {
     ],
     packages: [
       { key: 'premium', label: 'Premium', cars: count('premium') },
+      // Listed once there is one: the other four are the everyday mix.
+      ...(count('supercar') ? [{ key: 'supercar' as const, label: 'Supercar', cars: count('supercar') }] : []),
       { key: 'alpha', label: 'Alpha', cars: count('alpha') },
       { key: 'cashandcars', label: 'Cash & Cars', cars: count('cashandcars') },
       { key: 'standard', label: 'Standard', cars: count('standard') },

@@ -50,21 +50,21 @@ export function TodayBoard({ board, params = {}, manager = true }: { board: Boar
     told,
     linkSentAt: b.payment_link_sent_at ?? b.created_at,
   }))
-  const races = new Set(awaiting.filter((a) => a.group).map((a) => a.group!.key)).size
-  const lost = awaiting.filter((a) => a.state === 'taken').length
   const card = (item: AwaitingItem) => <AwaitingCard key={item.id} item={item} today={today} serverNow={serverNow} manager={manager} />
-  // A First Paid Wins race is one block: both customers side by side under one header.
-  const cards: React.ReactNode[] = []
+  // Three panels: waiting to pay, races (each one block, its customers side by side), and times already taken.
+  const waiting: React.ReactNode[] = []
+  const raceBlocks: React.ReactNode[] = []
+  const takenCards: React.ReactNode[] = []
   const seen = new Set<string>()
   for (const item of awaiting) {
     if (!item.group) {
-      cards.push(card(item))
+      ;(item.state === 'taken' ? takenCards : waiting).push(card(item))
       continue
     }
     if (seen.has(item.group.key)) continue
     seen.add(item.group.key)
     const members = awaiting.filter((a) => a.group?.key === item.group!.key)
-    cards.push(
+    raceBlocks.push(
       <div key={`fpw-${item.group.key}`} className="col-span-full overflow-hidden rounded-[14px] border border-chart-7/45 bg-chart-7/[0.04]">
         <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-3 pb-1.5 pt-2 text-[12px] text-text-secondary">
           <span className="text-[10.5px] font-black uppercase tracking-[0.06em] text-text-primary">First Paid Wins</span>
@@ -77,27 +77,40 @@ export function TodayBoard({ board, params = {}, manager = true }: { board: Boar
     )
   }
 
-  // v591's Awaiting payment panel: the rule in one line, Payment rules beside it, the cards three a row.
-  const awaitingLane = (
-    <section key="awaiting" id="awaiting" className="min-w-0 scroll-mt-32 overflow-hidden rounded-[13px] border border-border bg-card">
+  const panel = (id: string, title: string, count: number, sub: string, cards: React.ReactNode[], action?: React.ReactNode, empty?: string) => (
+    <section key={id} id={id} className="min-w-0 scroll-mt-32 overflow-hidden rounded-[13px] border border-border bg-card">
       <header className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
         <div className="min-w-0 flex-1">
           <h3 className="text-[13px] font-semibold text-text-primary">
-            Awaiting payment
-            {(races > 0 || lost > 0) && <span className="ml-1.5 text-[11.5px] font-semibold text-text-secondary">· {[races ? `${races} First Paid Wins` : null, lost ? `${lost} time taken` : null].filter(Boolean).join(' · ')}</span>}
+            {title}
+            <span className="ml-1.5 rounded-full bg-subtle px-1.5 text-[11px] font-semibold tabular-nums text-text-secondary">{count}</span>
           </h3>
-          <p className="text-[11px] leading-snug text-[var(--bk-sum-label)]">
-            Card, deposit and bank-transfer bookings stay Pending payment until funds are confirmed. Unpaid requests do not reserve capacity. If two customers genuinely compete for the same capacity, both become First Paid Wins. Cash uses an explicit admin override and becomes confirmed immediately.
-          </p>
+          <p className="text-[11px] leading-snug text-[var(--bk-sum-label)]">{sub}</p>
         </div>
-        <PaymentRules className={LOGIC_BTN} />
+        {action}
       </header>
-      {awaiting.length > 0 ? (
+      {cards.length > 0 ? (
         <div className="grid items-stretch gap-[7px] p-2 md:grid-cols-2 xl:grid-cols-3">{cards}</div>
       ) : (
-        <p className="border-t border-[var(--bk-rule)] px-3 py-3 text-[12px] text-[var(--bk-faint)]">No payment links waiting.</p>
+        empty && <p className="border-t border-[var(--bk-rule)] px-3 py-3 text-[12px] text-[var(--bk-faint)]">{empty}</p>
       )}
     </section>
+  )
+  const awaitingLane = (
+    <div key="awaiting" className="space-y-3">
+      {panel(
+        'awaiting',
+        'Pending payment',
+        waiting.length,
+        'Card, deposit and bank-transfer bookings stay Pending payment until funds are confirmed. Unpaid requests do not reserve capacity. Cash uses an explicit admin override and becomes confirmed immediately.',
+        waiting,
+        <PaymentRules className={LOGIC_BTN} />,
+        'No payment links waiting.',
+      )}
+      {raceBlocks.length > 0 && panel('fpw', 'First Paid Wins', raceBlocks.length, 'Two customers want the same capacity. Neither owns the slot — the first successful payment gets it.', raceBlocks)}
+      {/* The pay page offers them free times itself, so this says so. */}
+      {takenCards.length > 0 && panel('taken', 'Time taken · offer another time', takenCards.length, 'Someone else paid first. Their payment page now says the time is taken and offers them other times.', takenCards)}
+    </div>
   )
   const reviewLane = (
     <Lane

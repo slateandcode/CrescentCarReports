@@ -598,7 +598,7 @@ async function createDemoBooking(draft: Booking, o: { holdInspector: string | nu
 // ════════════════════════════════════════════════════════════════════════
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
-const JOB_TYPES: BookingJobType[] = ['standard', 'premium', 'alpha', 'cashandcars']
+const JOB_TYPES: BookingJobType[] = ['standard', 'premium', 'supercar', 'alpha', 'cashandcars']
 const todayDubai = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dubai' }).format(new Date())
 
 export interface CheckInput {

@@ -16,6 +16,7 @@ const PACKAGE_TABS = [
   { value: 'all', label: 'All packages' },
   { value: 'standard', label: 'Standard' },
   { value: 'premium', label: 'Premium' },
+  { value: 'supercar', label: 'Supercar' },
   // Alpha and Cash & Cars are Premium under the B2B account's brand (report_brand), as the client lists Alpha.
   { value: 'alpha', label: 'Alpha' },
   { value: 'cashandcars', label: 'Cash & Cars' },

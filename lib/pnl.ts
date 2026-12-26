@@ -63,10 +63,11 @@ import { CATEGORIES, type CostCategory } from '@/components/operating-costs/cate
  */
 
 /** 'alpha' and 'cashandcars' are the B2B accounts (lib/b2b-accounts.ts), each its own line. */
-export type MixKey = 'premium' | 'standard' | 'alpha' | 'cashandcars' | 'other'
+export type MixKey = 'premium' | 'supercar' | 'standard' | 'alpha' | 'cashandcars' | 'other'
 
 export const MIX_LABELS: Record<MixKey, string> = {
   premium: 'Premium',
+  supercar: 'Supercar',
   standard: 'Standard',
   alpha: 'Alpha / B2B',
   cashandcars: 'Cash & Cars / B2B',
@@ -383,6 +384,7 @@ const bookingSource = (b: BookingRow): SourceKey => jobSourceOf(b.customer_sourc
 function bookingPackage(b: BookingRow): MixKey {
   if (isB2B(b.customer_source)) return b.customer_source
   if (b.package_id === 'premium' || b.package_id === 'comprehensive') return 'premium'
+  if (b.package_id === 'supercar') return 'supercar'
   if (b.package_id === 'standard') return 'standard'
   return 'other'
 }
@@ -453,7 +455,7 @@ async function readRevenue(today: string): Promise<{ jobs: RevenueJob[]; receipt
   const booked = new Set(bookings.filter((b) => b.report_id && b.booking_status !== 'cancelled').map((b) => b.report_id!))
   for (const l of invoiced) {
     if (booked.has(l.reportId) || alphaReports.has(l.reportId) || !l.date || l.date > today) continue
-    const pkg: MixKey = l.packageType === 'premium' || l.packageType === 'comprehensive' ? 'premium' : l.packageType === 'standard' ? 'standard' : 'other'
+    const pkg: MixKey = l.packageType === 'premium' || l.packageType === 'comprehensive' ? 'premium' : l.packageType === 'supercar' ? 'supercar' : l.packageType === 'standard' ? 'standard' : 'other'
     jobs.push({ date: l.date, amount: l.amount, pkg, source: 'other', fee: 0, bookingId: null, reportIds: [l.reportId] })
   }
 
@@ -666,7 +668,8 @@ export async function getPnl(period: Period): Promise<Pnl> {
   const mix = (Object.keys(MIX_LABELS) as MixKey[]).map((key) => {
     const js = periodJobs.filter((j) => j.pkg === key)
     return { key, label: MIX_LABELS[key], jobs: js.length, revenue: round2(js.reduce((a, j) => a + j.amount, 0)) }
-  })
+    // Supercar is listed once there is one: the others are the everyday mix.
+  }).filter((m) => m.key !== 'supercar' || m.jobs > 0)
   const sources = (Object.keys(SOURCE_LABELS) as SourceKey[]).map((key) => {
     const js = periodJobs.filter((j) => j.source === key)
     return { key, label: SOURCE_LABELS[key], jobs: js.length, revenue: round2(js.reduce((a, j) => a + j.amount, 0)) }

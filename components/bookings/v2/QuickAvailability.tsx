@@ -9,14 +9,12 @@ import type { AvailabilityView, OptionView } from '@/lib/bookings-data'
 import { BOOKABLE_TIMES, JOB_MINUTES, JOB_TYPE_LABELS, hmToMinutes, type BookingJobType, type TimingMode } from '@/lib/booking-types'
 import type { ResolvedPlace } from '@/lib/place-types'
 import { useBookingsCreated, useFinishBooking } from './FinishBooking'
-import { AvailabilityLogic } from './LogicExplainers'
 import { PlaceInput } from './PlaceInput'
 import { PlaceLine } from './PlaceLine'
 import { dayWord, slotLabel } from './bits'
-import { LOGIC_BTN } from './v591Styles'
 
-/** Standard / Premium / Alpha as in v591, plus Cash & Cars (B2B, billed like Alpha — added after v591). */
-const JOBS: BookingJobType[] = ['standard', 'premium', 'alpha', 'cashandcars']
+/** v591's three, plus Cash & Cars (B2B, billed like Alpha) and Supercar (client brief, 23 Dec 2026). */
+const JOBS: BookingJobType[] = ['standard', 'premium', 'supercar', 'alpha', 'cashandcars']
 type Day = 'today' | 'tomorrow' | 'pick'
 const TIMINGS: { value: TimingMode; label: string }[] = [
   { value: 'asap', label: 'ASAP' },
@@ -187,7 +185,6 @@ export function QuickAvailability({ today, lead: initialLead = null }: { today: 
           <p className="mt-1.5 text-[10px] font-black uppercase tracking-[0.13em] text-[var(--bk-eyebrow)]">Close the enquiry</p>
           <p className="mt-1 text-[12px] text-[var(--bk-faint)]">Find the best slot and inspector in seconds.</p>
         </div>
-        <AvailabilityLogic label="View availability + dispatch logic" className={LOGIC_BTN} />
       </div>
 
       <form
@@ -213,7 +210,7 @@ export function QuickAvailability({ today, lead: initialLead = null }: { today: 
           </label>
           <div className="min-w-0">
             <span className={LABEL}>Job type</span>
-            <div role="radiogroup" aria-label="Job type" className="mt-[7px] grid grid-cols-2 gap-[5px] sm:grid-cols-4">
+            <div role="radiogroup" aria-label="Job type" className="mt-[7px] grid grid-cols-3 gap-[5px] sm:grid-cols-5">
               {JOBS.map((j) => {
                 const on = job === j
                 return (

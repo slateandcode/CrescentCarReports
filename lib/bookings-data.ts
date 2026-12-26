@@ -740,6 +740,8 @@ export interface TeamScheduleData {
   team: { id: string; full_name: string }[]
   /** Same order as `team`. */
   plans: DayPlan[]
+  /** Each inspector's saved home, for the Home locations popup: the CEO and Admin only, empty for an inspector. */
+  homes: { id: string; name: string; label: string; lat: number | null; lng: number | null }[]
   /** Confirmed + assigned jobs this month, per inspector (v437). */
   monthJobs: Record<string, number>
   /** "October 2026". */
@@ -796,6 +798,7 @@ export async function getTeamSchedule(date: string, viewer: string | null = null
     today: world.ctx.today,
     team: world.team.map((i) => ({ id: i.id, full_name: i.full_name })),
     plans: ctx.team.map((c) => cardsOnly(planDay(ctx, c, date), viewer === null || viewer === c.id)),
+    homes: viewer ? [] : ctx.team.map((c) => ({ id: c.id, name: c.name, label: c.home.label, lat: c.home.lat ?? null, lng: c.home.lng ?? null })),
     monthJobs,
     monthLabel: new Date(`${monthStart}T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }),
     loads,
@@ -825,17 +828,18 @@ export async function getTeamSchedule(date: string, viewer: string | null = null
 
 /**
  * A day plan as it goes to the browser: the cards draw names, areas and times,
- * so pay rates, home pins and customers' exact addresses stay on the server.
- * `showHome` false (an inspector looking at a colleague): "Leave home at …", not the area they live in.
+ * so pay rates and home pins stay on the server.
+ * `full` false (an inspector looking at a colleague): "Leave home at …", not the area they live in, and
+ * the customer's area without the exact address its map link would open.
  */
-function cardsOnly(p: DayPlan, showHome: boolean): DayPlan {
+function cardsOnly(p: DayPlan, full: boolean): DayPlan {
   const blank = { label: '', lat: null, lng: null }
   return {
     ...p,
     crew: { ...p.crew, home: blank, commissionRate: undefined },
     blocks: p.blocks.map((b) => {
-      if (b.item) return { ...b, item: { ...b.item, place: blank } }
-      return b.kind === 'leave' && !showHome ? { ...b, label: `Leave home at ${formatMin(b.startMin)}` } : b
+      if (b.item) return full ? b : { ...b, item: { ...b.item, place: blank } }
+      return b.kind === 'leave' && !full ? { ...b, label: `Leave home at ${formatMin(b.startMin)}` } : b
     }),
   }
 }

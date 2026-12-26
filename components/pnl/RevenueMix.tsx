@@ -32,6 +32,7 @@ const COLOR: Record<string, ChartColor> = {
   cashandcars: 'chart-7',
   // By package
   premium: 'chart-1',
+  supercar: 'chart-3',
   standard: 'chart-4',
 }
 const DOT: Record<ChartColor, string> = {

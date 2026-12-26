@@ -10,7 +10,7 @@
 //     and normalised (attention → minor, fail → major) by `normalizeStatus`.
 // ════════════════════════════════════════════════════════════════════════
 
-export type PackageType = 'standard' | 'comprehensive' | 'premium'
+export type PackageType = 'standard' | 'comprehensive' | 'premium' | 'supercar'
 export type ReportStatus = 'draft' | 'completed' | 'archived'
 
 /** Whose document this is (migrations 022, 041). Independent of `package_type`:

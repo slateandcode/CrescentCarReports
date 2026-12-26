@@ -24,7 +24,7 @@ import type {
   ReportBrand,
 } from '@/lib/report-types'
 
-const VALID_PACKAGES: PackageType[] = ['standard', 'comprehensive', 'premium']
+const VALID_PACKAGES: PackageType[] = ['standard', 'comprehensive', 'premium', 'supercar']
 
 /** Today in Dubai (YYYY-MM-DD) — pay roles change on Dubai days, not UTC ones. */
 const dubaiToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dubai' }).format(new Date())

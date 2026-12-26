@@ -4,6 +4,8 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { IS_DEMO } from '@/lib/env'
 import { getSessionUser } from '@/lib/auth'
+import { mapsLinkIn } from '@/lib/maps-link'
+import { pinFromLink, resolvePlace } from '@/lib/place-ai'
 
 /**
  * Admin: set a member's weekly day off (0 = Sunday … 6 = Saturday, null =
@@ -78,6 +80,24 @@ export async function setInspectorHome(memberId: string, place: string, pin: str
   revalidatePath(`/settings/members/${memberId}`)
   revalidatePath('/bookings')
   return { ok: true }
+}
+
+/**
+ * The same home, from a pasted Google Maps link (Bookings → Home locations):
+ * the pin comes from the link, the area name from the pin.
+ */
+export async function setInspectorHomeFromLink(memberId: string, link: string): Promise<{ ok: boolean; error?: string; label?: string }> {
+  const session = await getSessionUser()
+  if (!session || session.profile.role !== 'admin') return { ok: false, error: 'Only the CEO and Admin can change home locations.' }
+  const url = mapsLinkIn(link)
+  if (!url) return { ok: false, error: 'Paste a Google Maps link — in Google Maps tap Share, then Copy link.' }
+  const pin = await pinFromLink(url)
+  if (!pin) return { ok: false, error: 'That link has no exact pin. Open the place in Google Maps, tap Share, then Copy link.' }
+  // Five decimals: a rounder pin ("25.08, 55.14") would read as part of the place's name.
+  const place = await resolvePlace(`${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)}`, { allowAi: async () => false })
+  const label = place?.label ?? 'Home'
+  const r = await setInspectorHome(memberId, label, `${pin.lat}, ${pin.lng}`)
+  return r.ok ? { ok: true, label } : { ok: false, error: /latitude/.test(r.error ?? '') ? 'That pin is outside the UAE.' : r.error }
 }
 
 /** CEO only: make an inspector a manager (Khalid) or take it away (migration 031). */

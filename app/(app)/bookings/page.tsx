@@ -4,7 +4,7 @@ import { IS_DEMO } from '@/lib/env'
 import { redirect } from 'next/navigation'
 import { FinishBookingProvider, NewBookingButton } from '@/components/bookings/v2/FinishBooking'
 import { QuickAvailability } from '@/components/bookings/v2/QuickAvailability'
-import { HowBookingWorks } from '@/components/bookings/v2/ProtocolDialog'
+import { JumpBar } from '@/components/bookings/v2/JumpBar'
 import { NotificationRule, SlotSummary, StaffLegend } from '@/components/bookings/v2/BookingsV591'
 import { TodayBoard } from '@/components/bookings/v2/TodayBoard'
 import { TeamSchedule } from '@/components/bookings/v2/TeamSchedule'
@@ -12,7 +12,7 @@ import { AssignPanel } from '@/components/bookings/v2/AssignPanel'
 import { BoardAutoRefresh } from '@/components/bookings/v2/BoardAutoRefresh'
 import { laneOrder } from '@/components/bookings/v2/laneTones'
 import { GHOST_BTN } from '@/components/bookings/v2/v591Styles'
-import { JOB_TYPE_LABELS, PUBLIC_SITE_URL, jobTypeOf, sourceOptionFromParam } from '@/lib/booking-types'
+import { JOB_TYPE_LABELS, jobTypeOf, sourceOptionFromParam } from '@/lib/booking-types'
 import { bookingsRole } from '@/lib/bookings-access'
 
 export const metadata = { title: 'Bookings' }
@@ -25,8 +25,8 @@ export default async function BookingsPage({
 }: {
   searchParams: Promise<Record<string, string | undefined>>
 }) {
-  // The client's v591 Bookings page, 1:1 and in its order: Quick availability, the booking workflow,
-  // slots left, Awaiting payment, the notification rule, the inspector legend, the daily team schedule.
+  // The client's Bookings page (23 Dec 2026), in its order: the jump row, Quick availability, slots left,
+  // the inspector legend and daily team schedule, then the payment panels and the notification rule.
   // Inspectors who aren't trainees get it too (read-only schedule, no dispatch); trainees keep My Jobs.
   // Customer updates and Dispatch review appear only while there's something to act on.
   const [session, sp] = await Promise.all([requireUser(), searchParams])
@@ -53,6 +53,18 @@ export default async function BookingsPage({
   const order = laneOrder(schedule.plans.map((p) => p.crew))
   const otherDay = scheduleDate !== today ? new Date(`${scheduleDate}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }) : null
 
+  // The page's parts; the last two chips only while there's one (an inspector's row is the first three).
+  const races = new Set(board.awaiting.flatMap((a) => (a.group ? [a.group.key] : []))).size
+  const taken = board.awaiting.filter((a) => !a.group && a.state === 'taken').length
+  const jumps = [
+    { id: 'check', label: 'Check' },
+    { id: 'schedule', label: 'Timetable' },
+    ...(manager && board.review.length ? [{ id: 'dispatch', label: 'Dispatch', count: board.review.length }] : []),
+    { id: 'awaiting', label: 'Pending', count: board.awaiting.filter((a) => !a.group && a.state !== 'taken').length },
+    ...(manager && races ? [{ id: 'fpw', label: 'Paid first', count: races }] : []),
+    ...(manager && taken ? [{ id: 'taken', label: 'Time taken', count: taken }] : []),
+  ]
+
   return (
     <FinishBookingProvider today={today} openOnLoad={sp.new === '1'}>
       {/* Once a minute, only while nobody is mid-task (no dialog open, no field focused or half-typed). */}
@@ -61,24 +73,20 @@ export default async function BookingsPage({
         <div className="flex flex-wrap items-end justify-between gap-x-5 gap-y-3 pb-0.5">
           <div className="min-w-0">
             <h1 className="text-[27px] font-bold leading-tight tracking-[-0.03em] text-text-primary">Bookings</h1>
-            <p className="text-[13px] leading-[1.55] text-text-secondary">Check the customer&apos;s requested time in seconds. Only collect booking details after they agree.</p>
+            <p className="hidden text-[13px] leading-[1.55] text-text-secondary sm:block">Check the customer&apos;s requested time in seconds. Only collect booking details after they agree.</p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <a href={PUBLIC_SITE_URL} target="_blank" rel="noreferrer" className={GHOST_BTN}>
-              Preview customer checkout
-            </a>
-            <NewBookingButton label="Manual booking" className={GHOST_BTN} />
-          </div>
+          {/* Not on the client's drawing, but it's the only way to add a booking without checking a time first. */}
+          <NewBookingButton label="Manual booking" className={GHOST_BTN} />
         </div>
+        <JumpBar key={jumps.map((j) => j.id).join()} items={jumps} />
         <QuickAvailability today={today} lead={lead} />
-        <HowBookingWorks card />
         <SlotSummary capacity={otherDay ? schedule.capacity : board.capacity} order={order} awaiting={board.awaiting.length} dayLabel={otherDay} />
+        <StaffLegend team={schedule.plans.map((p) => ({ id: p.crew.id, name: p.crew.name }))} order={order} />
+        <TeamSchedule data={schedule} today={today} inspector={sp.inspector ?? null} manager={manager} />
         <div id="waiting" className="scroll-mt-32 pt-1">
           <TodayBoard board={board} params={sp} manager={manager} />
         </div>
         <NotificationRule />
-        <StaffLegend team={schedule.plans.map((p) => ({ id: p.crew.id, name: p.crew.name }))} order={order} />
-        <TeamSchedule data={schedule} today={today} inspector={sp.inspector ?? null} manager={manager} />
       </div>
 
       {assign && (

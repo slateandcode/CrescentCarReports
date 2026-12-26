@@ -53,7 +53,7 @@ const BASE_COLS =
 const SEARCH_COLS = ['report_reference', 'customer_name', 'customer_phone', 'vehicle_make', 'vehicle_model', 'plate_number', 'vin', 'inspection_location']
 const JOB_COLS = 'id, report_id, total_price, payment_method, paid_at, cash_collected_at, customer_source, amount_paid'
 const JOB_COLS_V456 = `${JOB_COLS}, deposit_aed, balance_paid_at, source_attribution, source_detail`
-const PACKAGES = ['standard', 'comprehensive', 'premium', ...B2B_IDS]
+const PACKAGES = ['standard', 'comprehensive', 'premium', 'supercar', ...B2B_IDS]
 const STATUSES = ['draft', 'completed']
 
 const dubaiDay = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dubai' }).format(new Date(iso))
@@ -87,7 +87,7 @@ export async function GET(request: NextRequest) {
   const [jobs, names, firstDay] = await Promise.all([jobsFor(rows), namesFor(rows), firstInspectionDays()])
 
   const pkgLabel = (r: Row) =>
-    r.report_brand === 'alpha' ? 'Alpha' : r.report_brand === 'cashandcars' ? 'Cash & Cars' : r.package_type === 'premium' ? 'Premium' : r.package_type === 'comprehensive' ? 'Comprehensive' : 'Standard'
+    r.report_brand === 'alpha' ? 'Alpha' : r.report_brand === 'cashandcars' ? 'Cash & Cars' : r.package_type === 'supercar' ? 'Supercar' : r.package_type === 'premium' ? 'Premium' : r.package_type === 'comprehensive' ? 'Comprehensive' : 'Standard'
   const money = (n: number) => String(Math.round(n * 100) / 100)
 
   const header = ['Report', 'Status', 'Date', 'Customer', 'Vehicle', 'Inspector', 'Package', 'Price (AED)', 'Payment', 'New / returning', 'Source', 'B2B account', 'Booking']

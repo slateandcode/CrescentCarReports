@@ -1,5 +1,6 @@
 import { createClient, createServiceClient, isServiceConfigured } from '@/lib/supabase/server'
 import { assertRead, fetchAll } from '@/lib/supabase/fetch-all'
+import { JOB_MINUTES, jobTypeOf, type Booking } from './booking-types'
 import { estimateDrive, haversineKm, pointOf } from './travel'
 import type { LegType, TravelLeg } from './travel-legs-types'
 
@@ -29,6 +30,8 @@ export interface RouteJob extends Place {
   date: string
   /** 'HH:MM' */
   slot: string
+  /** How long the job holds the calendar, minutes (a Supercar is 150). */
+  minutes: number
 }
 
 const minutes = (slot: string) => Number(slot.slice(0, 2)) * 60 + Number(slot.slice(3, 5))
@@ -100,10 +103,10 @@ export function routeLegs(jobs: RouteJob[], homes: ReadonlyMap<string, Place>, r
       }
       if (!of(j, 'outgoing')) {
         const nextIn = of(next, 'incoming')
-        if (!next) add(i, 'outgoing', 'home', j, home, minutes(j.slot) + 90)
+        if (!next) add(i, 'outgoing', 'home', j, home, minutes(j.slot) + j.minutes)
         // The next job recorded its own drive in: it came from here, or from home.
-        else if (!nextIn) add(i, 'outgoing', 'next_job', j, next, minutes(j.slot) + 90, next.bookingId)
-        else if (nextIn.from_label === home.label) add(i, 'outgoing', 'home', j, home, minutes(j.slot) + 90)
+        else if (!nextIn) add(i, 'outgoing', 'next_job', j, next, minutes(j.slot) + j.minutes, next.bookingId)
+        else if (nextIn.from_label === home.label) add(i, 'outgoing', 'home', j, home, minutes(j.slot) + j.minutes)
       }
     })
     if (placed) out.push(...legs)
@@ -205,7 +208,7 @@ export async function readRouteLegs(opts: Opts, recorded: TravelLeg[]): Promise<
   assertRead('Inspections', reports.error)
   if (!reports.data.length) return []
 
-  type Job = { id: string; report_id: string | null; inspection_date: string; slot_time: string; address: string | null; emirate: string | null; location_lat: number | null; location_lng: number | null }
+  type Job = { id: string; report_id: string | null; inspection_date: string; slot_time: string; package_id: Booking['package_id']; customer_source: Booking['customer_source']; address: string | null; emirate: string | null; location_lat: number | null; location_lng: number | null }
   const read = async <T>(table: string, cols: string, key: string, ids: string[]): Promise<T[]> => {
     const chunks: string[][] = []
     for (let i = 0; i < ids.length; i += 150) chunks.push(ids.slice(i, i + 150))
@@ -218,7 +221,7 @@ export async function readRouteLegs(opts: Opts, recorded: TravelLeg[]): Promise<
     )
     return parts.flat()
   }
-  const jobCols = 'id, report_id, inspection_date, slot_time, address, emirate, location_lat, location_lng'
+  const jobCols = 'id, report_id, inspection_date, slot_time, package_id, customer_source, address, emirate, location_lat, location_lng'
   const trainees = reports.data.filter((r) => r.report_role === 'training' && r.training_session_id)
   const people = [...new Set(reports.data.map((r) => r.inspector_id))]
   const [own, sessions, homesRead] = await Promise.all([
@@ -241,6 +244,7 @@ export async function readRouteLegs(opts: Opts, recorded: TravelLeg[]): Promise<
         inspectorId: r.inspector_id,
         date: r.inspection_date,
         slot: b.slot_time,
+        minutes: JOB_MINUTES[jobTypeOf(b)],
         label: [b.address, b.emirate].filter(Boolean).join(', '),
         lat: b.location_lat,
         lng: b.location_lng,

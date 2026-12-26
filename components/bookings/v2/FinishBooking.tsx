@@ -121,6 +121,7 @@ const CARD_MIN_AED = 2
 const JOB_OPTIONS: { value: BookingJobType; label: string; price: number }[] = [
   { value: 'standard', label: 'Standard', price: PACKAGES.standard.price },
   { value: 'premium', label: 'Premium', price: PACKAGES.premium.price },
+  { value: 'supercar', label: 'Supercar (2.5 h)', price: PACKAGES.supercar.price },
   { value: 'alpha', label: 'Alpha Worldwide (Premium)', price: PACKAGES.premium.price },
   { value: 'cashandcars', label: 'Cash & Cars (Premium)', price: PACKAGES.premium.price },
 ]
@@ -343,7 +344,7 @@ function FinishBookingDialog({ prefill, today, onClose, onCreated }: { prefill: 
         plate_number: '',
         inspection_date: date,
         slot_time: slot,
-        package_id: job === 'standard' ? 'standard' : 'premium',
+        package_id: job === 'standard' || job === 'supercar' ? job : 'premium',
         total_price: total,
         payment_status: 'manual',
         assigned_inspector: null,
@@ -530,7 +531,7 @@ function FinishBookingDialog({ prefill, today, onClose, onCreated }: { prefill: 
                 )}
                 {method === 'bank_transfer' && (
                   <p className="mt-3 rounded-xl bg-subtle px-4 py-2.5 text-[12.5px] text-text-secondary">
-                    No card link. The customer transfers using the booking reference; the CEO or Admin confirms it in Awaiting payment once the funds are visible. Nothing is reserved until then.
+                    No card link. The customer transfers using the booking reference; the CEO or Admin confirms it in Pending payment once the funds are visible. Nothing is reserved until then.
                   </p>
                 )}
                 {method === 'cash' && (
@@ -666,7 +667,7 @@ function FinishBookingDialog({ prefill, today, onClose, onCreated }: { prefill: 
             <footer className="flex flex-col gap-3 border-t border-border px-5 py-3.5 sm:flex-row sm:items-center sm:px-7">
               <p className="text-[12px] text-text-secondary sm:flex-1">
                 {isPendingMethod(method)
-                  ? `Pending payment — reserves nothing until paid${free && who ? ` · ${who}` : ''}${conflicts.length ? ` · First Paid Wins with ${conflicts.map((c) => c.split(' ')[0]).join(', ')}` : ''} · ${JOB_MINUTES[job]}-min job.`
+                  ? `Pending payment — reserves nothing until paid${free && who ? ` · ${who}` : ''}${conflicts.length ? ` · First Paid Wins with ${conflicts.map((c) => c.split(' ')[0]).join(', ')}` : ''} · ${job === 'supercar' ? '2.5-hour job (2 h inspection + 30 min report)' : `${JOB_MINUTES[job]}-min job`}.`
                   : `Confirmed and assigned straight away · ${method === 'cash' ? 'cash collected on site' : 'invoiced later'}.`}
               </p>
               <div className="flex gap-2">
@@ -832,8 +833,8 @@ function DonePanel({ done, onClose }: { done: Done; onClose: () => void }) {
           <p className="text-[12.5px] text-text-secondary">
             {done.held
               ? done.fpwWith.length
-                ? `First Paid Wins with ${done.fpwWith.map((c) => c.split(' ')[0]).join(', ')} — whoever pays first gets ${done.inspector ? `${done.inspector}’s` : 'the'} time. It shows in Awaiting payment until then.`
-                : `Nothing is reserved until the customer pays${done.inspector ? ` · drawn on ${done.inspector}` : ''}. It shows in Awaiting payment until then.`
+                ? `First Paid Wins with ${done.fpwWith.map((c) => c.split(' ')[0]).join(', ')} — whoever pays first gets ${done.inspector ? `${done.inspector}’s` : 'the'} time. It shows in Pending payment until then.`
+                : `Nothing is reserved until the customer pays${done.inspector ? ` · drawn on ${done.inspector}` : ''}. It shows in Pending payment until then.`
               : done.inspector
 
                 ? `Assigned to ${done.inspector}.`

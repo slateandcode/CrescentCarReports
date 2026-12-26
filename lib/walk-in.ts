@@ -20,7 +20,7 @@ import { B2B_ACCOUNTS, isB2B } from '@/lib/b2b-accounts'
 import type { WalkInInput } from './walk-in-types'
 export type { WalkInInput, WalkInPayment } from './walk-in-types'
 
-const PACKAGE_NAMES: Record<PackageType, string> = { standard: 'Standard', comprehensive: 'Comprehensive', premium: 'Premium' }
+const PACKAGE_NAMES: Record<PackageType, string> = { standard: 'Standard', comprehensive: 'Comprehensive', premium: 'Premium', supercar: 'Supercar' }
 
 /** Now in Dubai, rounded down to the quarter hour ("14:30"). */
 function quarterNow(): { date: string; slot: string } {

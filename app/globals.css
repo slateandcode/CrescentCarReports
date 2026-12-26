@@ -129,7 +129,7 @@
     --bk-job-border: rgba(111, 194, 182, 0.4);
     --bk-job-edge: #6fc2b6;
     --bk-job-time: #8fd3c8;
-    --bk-cal-pend-bg: rgba(245, 184, 0, 0.1);
+    --bk-cal-pend-bg: #302916; /* solid: a home break can lie underneath */
     --bk-cal-pend-border: #c99a1c;
     --bk-cal-pend-edge: #e0a800;
     --bk-cal-pend-text: #f2d27a;

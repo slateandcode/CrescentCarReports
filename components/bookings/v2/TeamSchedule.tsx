@@ -5,6 +5,7 @@ import type { TeamScheduleData } from '@/lib/bookings-data'
 import { POLICY, addDays } from '@/lib/scheduling'
 import { ScheduleDateJump } from './ScheduleDateJump'
 import { TravelHomeLogic } from './LogicExplainers'
+import { HomeLocations } from './HomeLocations'
 import { ScheduleLanes } from './ScheduleLanes'
 import { laneOrder } from './laneTones'
 import { GHOST_BTN, LOGIC_BTN } from './v591Styles'
@@ -51,6 +52,7 @@ export function TeamSchedule({
   const warnings = plans.flatMap((p) => p.warnings.map((w) => `${p.crew.name}: ${w}`))
 
   const tones = laneOrder(data.plans.map((p) => p.crew))
+  const homes = data.homes.slice().sort((a, b) => (tones[a.id] ?? 0) - (tones[b.id] ?? 0))
   const offToday = plans.filter((p) => p.dayOff).length
 
   return (
@@ -59,11 +61,11 @@ export function TeamSchedule({
       <div className="grid gap-x-[18px] gap-y-3 py-[15px] xl:grid-cols-[minmax(0,0.67fr)_minmax(0,1fr)] xl:items-center">
         <div className="min-w-0">
           <h3 className="text-[16px] font-semibold text-text-primary">Daily team schedule</h3>
-          <p className="text-[12.5px] text-[var(--bk-sum-label)]">Choose a day, then view all inspector schedules side-by-side.</p>
-          <p className="mt-1 text-[11.5px] leading-[1.35] text-[var(--bk-note-text)]">
+          <p className="hidden text-[12.5px] text-[var(--bk-sum-label)] sm:block">Choose a day, then view all inspector schedules side-by-side.</p>
+          <p className="mt-1 hidden text-[11.5px] leading-[1.35] text-[var(--bk-note-text)] sm:block">
             <b className="font-extrabold text-[var(--bk-note-strong)]">Home rule:</b> at least {POLICY.minHomeBreakMin / 60} full hours actually at home + no more than {POLICY.maxHomeExtraDriveMin} min extra driving vs going directly to the next job. Otherwise drive toward the next job and wait nearby.
           </p>
-          {manager && <p className="mt-1 text-[11px] text-text-muted">Drag a job to move it · right-click, long-press or ⋯ for more.</p>}
+          {manager && <p className="mt-1 text-[11px] text-text-muted">Tap ⋯ on a job (or long-press) to change its time or inspector.</p>}
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-2 xl:justify-end">
           <div className="flex min-w-0 max-w-full items-center gap-[5px]">
@@ -127,7 +129,7 @@ export function TeamSchedule({
         </div>
       )}
 
-      {/* The day: its date and counts; the legend with Home locations. */}
+      {/* The day: its date and counts; Home locations. */}
       <div className="mt-3">
         <p className="text-[15px] font-bold text-text-primary">{title}</p>
         <p className="text-[11px] text-[var(--bk-sum-label)] tabular-nums">
@@ -136,23 +138,11 @@ export function TeamSchedule({
         </p>
         <p className="text-[12px] leading-[1.4] text-[var(--bk-note-text)]">Monthly totals: {monthLabel} · confirmed / assigned jobs</p>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-x-[18px] gap-y-2 px-0.5 pb-3.5 pt-2.5">
-        <div className="flex flex-wrap items-center gap-x-[18px] gap-y-1.5 text-[11px] text-[var(--bk-legend)]">
-          <Legend dot="bg-[var(--bk-dot-assigned)]">Assigned</Legend>
-          <Legend dot="bg-[var(--bk-dot-exception)]">manager action · exception</Legend>
-          <Legend dot="border border-dashed border-[var(--bk-dot-pending-border)] bg-[var(--bk-dot-pending)]">Pending payment</Legend>
-          <Legend dot="bg-[var(--bk-dot-fpw)]">First paid wins</Legend>
-          <Legend dot="bg-[var(--bk-dot-travel)]">Travel</Legend>
-          <Legend dot="bg-[var(--bk-dot-wait)]">Wait nearby</Legend>
-          <Legend dot="bg-[var(--bk-dot-rest)]">Rest at home</Legend>
+      {manager && (
+        <div className="flex justify-end px-0.5 pb-3.5 pt-2.5">
+          <HomeLocations team={homes} className={GHOST_BTN} />
         </div>
-        {/* Homes are edited on each member's Settings page — straight to it when one inspector is in view. */}
-        {manager && (
-          <Link href={focus ? `/settings/members/${encodeURIComponent(focus)}` : '/settings'} className={GHOST_BTN}>
-            Home locations
-          </Link>
-        )}
-      </div>
+      )}
 
       {(waiting > 0 || warnings.length > 0) && (
         <div className="mb-3 space-y-1">
@@ -182,10 +172,3 @@ export function TeamSchedule({
   )
 }
 
-function Legend({ dot, children }: { dot: string; children: React.ReactNode }) {
-  return (
-    <span className="flex items-center gap-1.5">
-      <i className={cn('h-[7px] w-[7px] shrink-0 rounded-full', dot)} /> {children}
-    </span>
-  )
-}

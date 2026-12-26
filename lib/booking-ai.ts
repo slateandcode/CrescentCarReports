@@ -41,8 +41,8 @@ export const REGION_EMIRATE: Record<Region, string> = {
   alain: 'Al Ain',
 }
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
-const JOB_PRICE: Record<BookingJobType, number> = { standard: PACKAGES.standard.price, premium: PACKAGES.premium.price, alpha: PACKAGES.premium.price, cashandcars: PACKAGES.premium.price }
-const JOB_NAME: Record<BookingJobType, string> = { standard: 'Standard', premium: 'Premium', alpha: 'Alpha', cashandcars: 'Cash & Cars' }
+const JOB_PRICE: Record<BookingJobType, number> = { standard: PACKAGES.standard.price, premium: PACKAGES.premium.price, supercar: PACKAGES.supercar.price, alpha: PACKAGES.premium.price, cashandcars: PACKAGES.premium.price }
+const JOB_NAME: Record<BookingJobType, string> = { standard: 'Standard', premium: 'Premium', supercar: 'Supercar', alpha: 'Alpha', cashandcars: 'Cash & Cars' }
 
 export const dubaiToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dubai' }).format(new Date())
 const addDays = (d: string, n: number) => {
@@ -130,13 +130,13 @@ const AREA_LIST = knownAreas().join(', ')
 const READ_SYSTEM = (today: string) => `You read customer enquiries for Crescent Car Check, a mobile pre-purchase car inspection company in the UAE (mostly Dubai). Customers write on WhatsApp in English, Arabic or a mix. Extract what they asked for. NEVER invent facts: use null when the message doesn't say.
 
 Today is ${new Date(`${today}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })} (${today}), Dubai time. We inspect 9:30 AM to 9:00 PM.
-Packages: "standard" (AED ${JOB_PRICE.standard}, 250+ checks), "premium" (AED ${JOB_PRICE.premium}, 600+ checks, most popular), "alpha" (only for the B2B account Alpha Worldwide), "cashandcars" (only for the B2B account Cash & Cars / Cash and Cars Auctions).
+Packages: "standard" (AED ${JOB_PRICE.standard}, 250+ checks), "premium" (AED ${JOB_PRICE.premium}, 600+ checks, most popular), "supercar" (AED ${JOB_PRICE.supercar}, 2.5 hours, for supercars and high-value performance cars such as Ferrari, Lamborghini, McLaren), "alpha" (only for the B2B account Alpha Worldwide), "cashandcars" (only for the B2B account Cash & Cars / Cash and Cars Auctions).
 Source keys: ${SOURCE_OPTIONS.map((o) => `${o.key} (${o.label})`).join(', ')}.
 
 Return ONLY a JSON object with exactly these keys:
 {"location": string|null  (the place IN ENGLISH LETTERS with its emirate — transliterate Arabic, e.g. "الشارقة النهدة" → "Al Nahda, Sharjah"; prefer one of our known areas when it matches: ${AREA_LIST}),
  "emirate": string|null,
- "jobType": "standard"|"premium"|"alpha"|"cashandcars"|null,
+ "jobType": "standard"|"premium"|"supercar"|"alpha"|"cashandcars"|null,
  "day": "YYYY-MM-DD"|null  (resolve today/tomorrow/weekday names against today's date; null if not said),
  "timing": "exact"|"asap"|"window"|"any"  (exact = a specific time; asap = now/urgent/today as soon as possible; window = a range like "after 4" or "morning"; any = flexible or not said),
  "time": "HH:mm"|null  (24h, for exact),
@@ -189,7 +189,7 @@ export function cleanDraft(d: unknown): InquiryDraft {
 function normaliseDraft(o: Record<string, unknown>, text: string, today: string): InquiryDraft | null {
   const location = str(o.location, 160)
   const key = location ? areaKey(location) : areaKey(text)
-  const jobType = o.jobType === 'standard' || o.jobType === 'premium' || o.jobType === 'alpha' || o.jobType === 'cashandcars' ? o.jobType : null
+  const jobType = o.jobType === 'standard' || o.jobType === 'premium' || o.jobType === 'supercar' || o.jobType === 'alpha' || o.jobType === 'cashandcars' ? o.jobType : null
   let day = typeof o.day === 'string' && DATE_RE.test(o.day) ? o.day : null
   if (day && (day < today || day > addDays(today, 60))) day = null
   let timing: TimingMode = o.timing === 'exact' || o.timing === 'asap' || o.timing === 'window' || o.timing === 'any' ? o.timing : 'any'
@@ -286,7 +286,7 @@ export function rulesDraft(text: string, today = dubaiToday()): InquiryDraft {
     location: key ? areaName(key) : null,
     areaKnown: Boolean(key),
     area: key ? areaName(key) : null,
-    jobType: /\bpremium\b/.test(t) ? 'premium' : /\bstandard\b|\bbasic\b/.test(t) ? 'standard' : /\balpha\b/.test(t) ? 'alpha' : /cash\s*(?:&|and|n)\s*cars/.test(t) ? 'cashandcars' : null,
+    jobType: /\bsuper\s*car\b/.test(t) ? 'supercar' : /\bpremium\b/.test(t) ? 'premium' : /\bstandard\b|\bbasic\b/.test(t) ? 'standard' : /\balpha\b/.test(t) ? 'alpha' : /cash\s*(?:&|and|n)\s*cars/.test(t) ? 'cashandcars' : null,
     day,
     timing,
     time,

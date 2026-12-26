@@ -306,19 +306,24 @@ export function dueNow(b: Pick<Booking, 'payment_method' | 'deposit_aed' | 'tota
  * a B2B account — billed in its batch, and Khalid's only (v456; Cash & Cars
  * follows Alpha, Fahad 2026-10-31).
  */
-export type BookingJobType = 'standard' | 'premium' | 'alpha' | 'cashandcars'
+export type BookingJobType = 'standard' | 'premium' | 'supercar' | 'alpha' | 'cashandcars'
 
 export const JOB_TYPE_LABELS: Record<BookingJobType, string> = {
   standard: 'Standard',
   premium: 'Premium',
+  supercar: 'Supercar',
   alpha: 'Alpha',
   cashandcars: 'Cash & Cars',
 }
 
-/** On-site duration per job type, minutes. */
+/**
+ * How long a job holds the calendar, minutes. Supercar: 2 h at the car + 30 min
+ * for the report. The database has its own copy — booking_minutes(), migration 058.
+ */
 export const JOB_MINUTES: Record<BookingJobType, number> = {
   standard: 90,
   premium: 90,
+  supercar: 150,
   alpha: 120,
   cashandcars: 120,
 }
@@ -328,6 +333,7 @@ export const DAILY_JOB_TARGET = 4
 
 export function jobTypeOf(b: Pick<Booking, 'package_id' | 'customer_source'>): BookingJobType {
   if (isB2B(b.customer_source)) return b.customer_source
+  if (b.package_id === 'supercar') return 'supercar'
   return b.package_id === 'standard' ? 'standard' : 'premium'
 }
 

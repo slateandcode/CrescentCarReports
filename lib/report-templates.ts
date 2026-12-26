@@ -27,6 +27,8 @@ const TIER_RANK: Record<PackageType, number> = {
   standard: 0,
   comprehensive: 1,
   premium: 2,
+  // Supercar has Premium's sections (client brief, 23 Dec 2026).
+  supercar: 2,
 }
 
 export type SectionKind = 'standard' | 'accident' | 'exterior' | 'tyres' | 'endoscopic'
@@ -358,14 +360,38 @@ export const PACKAGES: Record<PackageType, PackageConfig> = {
     endoscopicEnabled: true,
     negotiationNotesEnabled: true,
   },
+  // Client brief, 23 Dec 2026: Premium's sections, 2 h at the car + 30 min for the report.
+  supercar: {
+    id: 'supercar',
+    name: 'Supercar',
+    price: 1899,
+    pointLabel: '600+ point check',
+    popular: false,
+    description: 'For supercars and high-value performance cars. Because one missed fault costs a fortune.',
+    features: [
+      'Everything in Premium, plus:',
+      'Specialist supercar inspector',
+      'Full paint thickness mapping, every panel',
+      'Aftermarket tune & modification check',
+    ],
+    sectionIds: ALL_SECTION_IDS,
+    recommendationEnabled: true,
+    detailedPhotos: true,
+    underbodyEnabled: true,
+    testDriveEnabled: true,
+    transmissionEnabled: true,
+    endoscopicEnabled: true,
+    negotiationNotesEnabled: true,
+  },
 }
 
-// Only the two packages sold now drive the new-report / manual-booking pickers.
+// Only the packages sold now drive the new-report / manual-booking pickers.
 // The retired Comprehensive config stays in PACKAGES (for legacy report lookups)
 // but is deliberately omitted here so it can't be chosen going forward.
 export const PACKAGE_LIST: PackageConfig[] = [
   PACKAGES.standard,
   PACKAGES.premium,
+  PACKAGES.supercar,
 ]
 
 export function getPackage(pkg: PackageType): PackageConfig {

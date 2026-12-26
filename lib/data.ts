@@ -65,7 +65,7 @@ export interface ReportFilters {
   search?: string
   status?: ReportStatus | 'all'
   /** 'alpha' / 'cashandcars' = a B2B account's branded reports; the packages exclude them. */
-  pkg?: 'standard' | 'comprehensive' | 'premium' | B2BAccountId | 'all'
+  pkg?: 'standard' | 'comprehensive' | 'premium' | 'supercar' | B2BAccountId | 'all'
   /** 'inspection' (the default): inspection date, newest first — undated drafts last. */
   sort?: ReportSort
   /** The Reports tiles: customer reports (default) or trainee reports (report_role 'training', 037). */

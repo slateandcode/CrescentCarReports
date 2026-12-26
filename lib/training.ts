@@ -330,7 +330,7 @@ const SHORT_SECTION: Record<string, string> = {
 }
 export const sectionShort = (id: string, fallback = 'Other') => SHORT_SECTION[id] ?? fallback
 
-const PKG_LABEL: Record<PackageType, string> = { standard: 'Standard', comprehensive: 'Comprehensive', premium: 'Premium' }
+const PKG_LABEL: Record<PackageType, string> = { standard: 'Standard', comprehensive: 'Comprehensive', premium: 'Premium', supercar: 'Supercar' }
 const pkgOf = (p: PackageType | null | undefined): PackageType => (p && p in PKG_LABEL ? p : 'standard')
 
 /** Copies of the item's photos (never the report's own objects: their urls get re-signed). */

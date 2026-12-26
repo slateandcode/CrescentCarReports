@@ -20,7 +20,7 @@ import { slotLabel } from './bits'
 import { PlaceLine } from './PlaceLine'
 import { PlaceInput } from './PlaceInput'
 
-const JOBS: BookingJobType[] = ['standard', 'premium', 'alpha', 'cashandcars']
+const JOBS: BookingJobType[] = ['standard', 'premium', 'supercar', 'alpha', 'cashandcars']
 
 type Day = 'today' | 'tomorrow' | 'pick'
 

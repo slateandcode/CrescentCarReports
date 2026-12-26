@@ -142,10 +142,10 @@ export function PaymentRules({ className }: { className?: string }) {
       <Part title="The rules">
         <Rules
           items={[
-            ['Pending payment.', 'The request shows in Awaiting payment and on the team calendar. It reserves nothing — no timer, no hold — and never creates travel instructions.'],
+            ['Pending payment.', 'The request shows in Pending payment and on the team calendar. It reserves nothing — no timer, no hold — and never creates travel instructions.'],
             ['First Paid Wins.', 'If two unpaid customers genuinely compete for the same capacity, both stay live and both can pay. The first successful payment gets the slot.'],
             ['Payment succeeds.', 'A final live capacity check, committed in one step; the booking is confirmed and dispatched to the best safe inspector.'],
-            ['The other customer.', 'Isn’t charged. They stay in Awaiting payment marked “Time taken”, with the closest free times and a ready message to send.'],
+            ['The other customer.', 'Isn’t charged. They move to “Time taken · offer another time”, with the closest free times and a ready message to send.'],
             ['Inspectors.', 'Pending payment and First Paid Wins mean “confirm with the manager” — never “drive to the customer”. Only confirmed work gets drive or wait instructions.'],
           ]}
         />
