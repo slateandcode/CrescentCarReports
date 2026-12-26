@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { Banknote, Briefcase, CalendarDays, ChevronDown, ClipboardList, FileText, Fuel, LayoutDashboard, MessageSquare, Settings, Wallet, type LucideIcon } from 'lucide-react'
+import { Banknote, Briefcase, CalendarDays, ChevronDown, ClipboardList, FileText, LayoutDashboard, ListChecks, MessageSquare, Settings, Wallet, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { businessPagesFor } from '@/lib/business-pages'
 import { LinkPending } from './LinkPending'
@@ -13,6 +13,8 @@ import type { Access } from '@/lib/auth'
 type NavItem = { href: string; label: string; icon: LucideIcon }
 
 const HOME: NavItem = { href: '/dashboard', label: 'Home', icon: LayoutDashboard }
+// Everyone but the CEO lands on their tasks.
+const TODO: NavItem = { href: '/dashboard', label: 'To do', icon: ListChecks }
 const REPORTS: NavItem = { href: '/reports', label: 'Reports', icon: FileText }
 const BOOKINGS: NavItem = { href: '/bookings', label: 'Bookings', icon: CalendarDays }
 const SETTINGS: NavItem = { href: '/settings', label: 'Settings', icon: Settings }
@@ -20,13 +22,13 @@ const SETTINGS: NavItem = { href: '/settings', label: 'Settings', icon: Settings
 /**
  * Each role's menu, in order (client handover, Dec 2026). The CEO runs the
  * business (its menu sits second, right after Home); the admin logs the
- * inquiries and inspects; inspectors and trainees see their own work.
+ * leads and inspects; inspectors and trainees see their own work.
  */
 const NAV: Record<Access, NavItem[]> = {
   ceo: [HOME, BOOKINGS, REPORTS, SETTINGS],
   manager: [
-    HOME,
-    { href: '/marketing/inquiries', label: 'Inquiries', icon: MessageSquare },
+    TODO,
+    { href: '/marketing/inquiries', label: 'Leads', icon: MessageSquare },
     { href: '/my-jobs', label: 'My jobs', icon: ClipboardList },
     BOOKINGS,
     REPORTS,
@@ -36,15 +38,14 @@ const NAV: Record<Access, NavItem[]> = {
     SETTINGS,
   ],
   inspector: [
-    HOME,
-    REPORTS,
+    TODO,
+    { href: '/my-jobs', label: 'My jobs', icon: ClipboardList },
     // v591: inspectors run Bookings too (not trainees — see `bookings`).
     BOOKINGS,
-    { href: '/my-jobs', label: 'My Jobs', icon: ClipboardList },
+    REPORTS,
+    // Their car, company travel and fuel allowance (My costs) is linked from the My cash header.
     { href: '/cash', label: 'My cash', icon: Wallet },
-    // Their own car, company travel and fuel allowance (/operating-costs scopes to them).
-    { href: '/operating-costs', label: 'My costs', icon: Fuel },
-    { href: '/my-salary', label: 'My salary', icon: Banknote },
+    { href: '/my-salary', label: 'My pay', icon: Banknote },
     // v591: no Training page — trainee reports are compared from Reports (↔ Compare).
     SETTINGS,
   ],

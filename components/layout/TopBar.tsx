@@ -17,7 +17,7 @@ export function TopBar({ profile, access, roleLabel, bookings = true }: { profil
   return (
     <header className="no-print relative z-30 md:sticky md:top-0 border-b border-border bg-background/90 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-6xl items-center gap-3 px-4 sm:px-6">
-        <Link href="/dashboard" aria-label="Home" className="shrink-0">
+        <Link href="/dashboard" aria-label={access === 'ceo' ? 'Home' : 'To do'} className="shrink-0">
           <ProductLogo />
         </Link>
 
@@ -27,8 +27,8 @@ export function TopBar({ profile, access, roleLabel, bookings = true }: { profil
         <div className="ml-auto flex shrink-0 items-center gap-3">
           {/* Global search: the admin console only (CEO + manager), never inspectors. */}
           {profile.role === 'admin' && access !== 'inspector' && <SearchTrigger />}
-          {/* The admin's phone tab bar is full, so Settings sits here. */}
-          {access === 'manager' && (
+          {/* Their phone tab bar is full, so Settings sits here. */}
+          {access !== 'ceo' && (
             <Link
               href="/settings"
               aria-label="Settings"

@@ -60,6 +60,8 @@ interface Api extends Lists {
   showOwed: (account: OwedInvoice['account'] | null) => void
 }
 
+// One array for every render: a new one each time would look like newer figures.
+const NONE: OwedInvoice[] = []
 const Ctx = createContext<Api | null>(null)
 export const useRoutines = () => {
   const v = useContext(Ctx)
@@ -70,7 +72,7 @@ export const useRoutines = () => {
 /** The browser's back button brings back the page as it was loaded: keep the ticks made since. */
 let kept: (Lists & { at: number; who: string }) | null = null
 
-export function RoutinesProvider({ data, who, invoices = [], children }: { data: RoutineData; who: string; invoices?: OwedInvoice[]; children: React.ReactNode }) {
+export function RoutinesProvider({ data, who, invoices = NONE, children }: { data: RoutineData; who: string; invoices?: OwedInvoice[]; children: React.ReactNode }) {
   const router = useRouter()
   const key = `${who}|${data.role}`
   const [seen, setSeen] = useState(data)

@@ -4,10 +4,9 @@ import { getFirstActivityMonth, getHomeOverview, loadPeriod, parsePeriod, withLi
 import { getMissingSpend, getRoutines } from '@/lib/routines-db'
 import { getOwed, getTeamCash } from '@/lib/owed'
 import { getHomeMoney, withHomeMoney } from '@/lib/pnl'
-import { getMyDay } from '@/lib/my-day'
 import { OwnerHome } from '@/components/home/OwnerHome'
-import { getTripContext } from '@/lib/trips'
-import { InspectorToday } from '@/components/today/InspectorToday'
+import { resolveViewer } from '@/lib/training'
+import { ToDo } from '@/components/today/ToDo'
 
 export const metadata = { title: 'Dashboard' }
 export const dynamic = 'force-dynamic'
@@ -22,11 +21,11 @@ export default async function DashboardPage({
 }) {
   const [session, sp] = await Promise.all([requireUser(), searchParams])
   const { id, profile } = session
-  // Preview mode only: ?as=inspector shows an inspector's Today (the demo session is the CEO).
+  // Preview mode only: ?as=inspector shows an inspector's To do (the demo session is the CEO).
   const previewing = IS_DEMO && isCeo(session) && sp.as === 'inspector'
 
   // The CEO gets the business overview; everyone who inspects (the manager
-  // included) gets "Today".
+  // included) gets their To do.
   if (isCeo(session) && !previewing) {
     const firstName = profile.full_name.split(' ')[0]
     // The period floor, the overview and its money (P&L rules) all load in parallel.
@@ -56,19 +55,14 @@ export default async function DashboardPage({
   }
 
   const person = previewing ? DEMO_INSPECTOR : { id, name: profile.full_name }
-  // The manager (Khalid) follows up with customers on his own holds.
-  const [data, trip] = await Promise.all([
-    getMyDay(person.id, { isManager: previewing || session.access === 'manager' }),
-    // The trip card never takes the page down with it.
-    getTripContext(person.id).catch((e) => (console.error('[trips]', e), null)),
+  const [routines, trainee] = await Promise.all([
+    getRoutines({ id: person.id, access: previewing ? 'inspector' : session.access }),
+    session.access === 'inspector'
+      ? resolveViewer(session)
+          .then((v) => v.trainee)
+          .catch(() => false)
+      : false,
   ])
-  return (
-    <InspectorToday
-      firstName={person.name.split(' ')[0]}
-      holder={person.name}
-      data={data}
-      trip={trip}
-      jobsHref={previewing ? '/my-jobs?as=inspector' : '/my-jobs'}
-    />
-  )
+  const role = session.developer ? 'Developer' : session.access === 'manager' ? 'Admin' : trainee ? 'Trainee' : 'Inspector'
+  return <ToDo firstName={person.name.split(' ')[0]} who={person.id} role={role} data={routines} />
 }

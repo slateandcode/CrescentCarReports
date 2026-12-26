@@ -49,12 +49,12 @@ export default async function CashPage({ searchParams }: { searchParams: Promise
             controls={
               <>
                 {stepper}
-                {/* Phones have no room for more tabs, so My costs and My salary are linked from here. */}
+                {/* Phones have no room for more tabs, so My costs and My pay are linked from here. */}
                 <Link href="/operating-costs" className={BTN_SECONDARY}>
                   My costs
                 </Link>
                 <Link href="/my-salary" className={BTN_SECONDARY}>
-                  My salary
+                  My pay
                 </Link>
               </>
             }
