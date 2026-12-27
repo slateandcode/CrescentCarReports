@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useDialogFocus } from '@/components/business/Dialog'
 import { InvoiceDocument, type InvoiceDoc } from './InvoiceDocument'
@@ -16,7 +16,15 @@ const SHEET_PX = 794
  * An invoice or receipt on screen, over the page: Close, the document's own
  * controls (`bar`) and Download PDF (the browser's print, A4). Mount it to open it.
  */
-export function InvoiceOverlay({ doc, onClose, bar }: { doc: InvoiceDoc; onClose: () => void; bar?: ReactNode }) {
+export function InvoiceOverlay(props: { doc: InvoiceDoc; onClose: () => void; bar?: ReactNode }) {
+  // An invoice's own link opens it with the page, which is first drawn on the server, where there is no body to put it in.
+  const inBrowser = useSyncExternalStore(noChange, () => true, () => false)
+  return inBrowser ? <Sheet {...props} /> : null
+}
+
+const noChange = () => () => {}
+
+function Sheet({ doc, onClose, bar }: { doc: InvoiceDoc; onClose: () => void; bar?: ReactNode }) {
   const [zoom, setZoom] = useState(1)
   const root = useRef<HTMLDivElement>(null)
   useDialogFocus(root)

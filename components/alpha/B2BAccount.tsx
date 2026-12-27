@@ -69,6 +69,12 @@ export function B2BAccount({
   useEffect(() => () => clearTimeout(timer.current), [])
 
   const [sheet, setSheet] = useState<OpenInvoice | null>(opened)
+  // `?invoice=` can also arrive while the page is open: a customer invoice just made here.
+  const [openedId, setOpenedId] = useState(opened?.id ?? null)
+  if ((opened?.id ?? null) !== openedId) {
+    setOpenedId(opened?.id ?? null)
+    if (opened) setSheet(opened)
+  }
   const closeSheet = useCallback(() => {
     setSheet(null)
     if (!window.location.search.includes('invoice=')) return
