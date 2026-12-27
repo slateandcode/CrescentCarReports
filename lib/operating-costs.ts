@@ -393,6 +393,9 @@ async function loadWorld(start: string | null, end: string, opts: { live?: boole
   return { costs, cars, prices, profiles, inspections, days: freezeDays(days, frozen, start, end), frozen }
 }
 
+/** Every inspector's business km by day, [from, end). */
+export const readBusinessKm = async (from: string, end: string): Promise<FuelDay[]> => (await loadWorld(from, end)).days
+
 const fuelIn = (days: FuelDay[], start: string | null, end: string) => days.reduce((a, d) => (inRange(d.date, start, end) ? a + d.allowance : a), 0)
 
 /** Migration 051 is in (the prices panel can save), even while no price has been typed yet. */

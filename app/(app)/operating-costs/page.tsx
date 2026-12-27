@@ -25,6 +25,10 @@ import { CostGraphs, CostHalves, CostSummary, MissingAlaan, type CostFigures } f
 import { AlaanBox } from '@/components/operating-costs/AlaanBox'
 import { JobBreakdown } from '@/components/operating-costs/JobBreakdown'
 import { AlaanExtras } from '@/components/operating-costs/alaan'
+import { DistanceLimit, ExtraDistance, type DistanceDay } from '@/components/operating-costs/distance'
+import { OilChanges } from '@/components/operating-costs/oil'
+import { readLimitPct, readSentJourneys } from '@/lib/journeys'
+import { getOilChanges } from '@/lib/oil'
 import { FinalizeBar } from '@/components/operating-costs/close'
 import { MonthStepper } from '@/components/payroll/parts'
 import { DailyLedger } from '@/components/payroll/DailyLedger'
@@ -45,12 +49,9 @@ const monthsFromTo = (from: string, to: string) => {
   for (let ym = from; ym <= to && out.length < 600; ym = nextYm(ym)) out.push(ym)
   return out
 }
+const dayBefore = (end: string) => new Date(Date.parse(`${end}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10)
 /** The month holding the day before an exclusive end date. */
-const lastMonthBefore = (end: string) => {
-  const d = new Date(`${end}T00:00:00Z`)
-  d.setUTCDate(d.getUTCDate() - 1)
-  return d.toISOString().slice(0, 7)
-}
+const lastMonthBefore = (end: string) => dayBefore(end).slice(0, 7)
 
 const STAFF_ID = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|demo-[a-z0-9-]{1,40})$/i
 
@@ -96,7 +97,7 @@ export default async function OperatingCostsPage({ searchParams }: { searchParam
   const year = String(data.year)
   const months = [periodMonths[0], `${year}-01`, `${year}-12`].filter(Boolean).sort()
   const upto = [months[months.length - 1], curMonth].sort()[0]
-  const [close, lockedSet, led, alaan, jobs] = await Promise.all([
+  const [close, lockedSet, led, alaan, jobs, journeys, limitPct, oil] = await Promise.all([
     // Month-end close (v591, lib/month-close.ts): a finalized month is read-only throughout.
     monthYm ? getMonthClose('costs', monthYm) : Promise.resolve(null),
     getFinalizedCostMonths(period.min, curMonth),
@@ -104,6 +105,9 @@ export default async function OperatingCostsPage({ searchParams }: { searchParam
     ceo ? getLedCars(months[0], upto, { travel: false }).then((x) => x.cars) : Promise.resolve(null),
     getAlaanHalves([monthYm ?? `${year}-01`, ALAAN_FROM > `${year}-01` ? ALAAN_FROM : `${year}-01`].sort()[0], upto),
     who ? getJobs({ start: range.from, end: range.end }, { commission: ceo }) : Promise.resolve([]),
+    monthYm ? readSentJourneys({ from: range.from, to: dayBefore(range.end) }) : Promise.resolve([]),
+    IS_DEMO ? 10 : readLimitPct(),
+    half ? null : getOilChanges(data.fuel.rows, today),
   ])
   const commissionIn = (from: string, end: string) => (led ? round2(led.filter((c) => c.date >= from && c.date < end).reduce((a, c) => a + c.commission, 0)) : null)
   const commissionBy = led && new Map(data.months.map((m) => [m.month, commissionIn(`${m.month}-01`, `${nextYm(m.month)}-01`) ?? 0]))
@@ -152,6 +156,20 @@ export default async function OperatingCostsPage({ searchParams }: { searchParam
   const fixed = round2(otherTotal - monthExtras)
   const label = half ? viewLong(monthYm, view) : period.label
 
+  // ── Days driven further than Google Maps + the limit, and each inspector's average over it ──
+  const people = new Map(data.fuel.rows.map((r) => [r.id, { name: r.name.trim().split(/\s+/)[0] || r.name, perKm: r.costPerKm }]))
+  const distance: DistanceDay[] = journeys
+    .filter((j) => j.status !== 'ok' || j.firstKm !== null)
+    .map((j) => ({ id: j.id, name: people.get(j.inspectorId)?.name ?? 'Inspector', date: j.date, mapsKm: j.mapsKm, drivenKm: j.drivenKm, limitKm: j.limitKm, firstKm: j.firstKm, reason: j.reason, status: j.status, perKm: people.get(j.inspectorId)?.perKm ?? 0 }))
+    .sort((a, b) => b.date.localeCompare(a.date))
+  const averages = [...people].flatMap(([id, p]) => {
+    const own = journeys.filter((j) => j.inspectorId === id)
+    const maps = own.reduce((a, j) => a + j.mapsKm, 0)
+    return maps > 0 ? [{ name: p.name, pct: Math.max(0, Math.round((own.reduce((a, j) => a + j.drivenKm, 0) / maps - 1) * 100)) }] : []
+  })
+  const waiting = new Map<string, number>()
+  for (const j of journeys) if (j.status === 'waiting') waiting.set(j.inspectorId, (waiting.get(j.inspectorId) ?? 0) + 1)
+
   // ── Links: a tab keeps the open breakdown, the breakdown keeps the tab ──
   const keep = new URLSearchParams()
   for (const [k, v] of Object.entries(sp)) if (v && k !== 'who') keep.set(k, v)
@@ -181,12 +199,14 @@ export default async function OperatingCostsPage({ searchParams }: { searchParam
     ...(half && byHalf ? [{ id: 'oc-alaan', label: 'Alaan spend' }] : []),
     ...(monthYm && !half ? [{ id: 'oc-halves', label: 'First vs second half' }] : []),
     { id: 'oc-totals', label: 'Totals' },
+    ...(distance.length ? [{ id: 'oc-approvals', label: 'Fuel approvals' }] : []),
     { id: 'oc-fuel', label: 'Fuel by inspector' },
     ...(monthYm ? [{ id: 'oc-daily', label: 'Charts' }] : []),
     ...(showExtras ? [{ id: 'oc-extras', label: 'Salik & parking' }] : []),
     ...(half
       ? []
       : [
+          ...(oil ? [{ id: 'oc-oil', label: 'Oil changes' }] : []),
           { id: 'oc-bills', label: 'Bills & additional costs' },
           { id: 'oc-where', label: 'Where it goes' },
         ]),
@@ -251,6 +271,12 @@ export default async function OperatingCostsPage({ searchParams }: { searchParam
         <CostSummary f={figures} fixed={fixed} half={half} />
       </div>
 
+      {distance.length > 0 && (
+        <div id="oc-approvals" className="scroll-mt-32">
+          <ExtraDistance days={distance} averages={averages} limitPct={limitPct} canDecide={ceo} locked={lockNote} />
+        </div>
+      )}
+
       {/* Alaan spend and recovery are payroll figures — the CEO's (v456). */}
       <div id="oc-fuel" className="scroll-mt-32">
         <InspectorFuel
@@ -277,6 +303,8 @@ export default async function OperatingCostsPage({ searchParams }: { searchParam
           }
           locked={lockNote}
           carMonth={monthYm ?? curMonth}
+          waiting={ceo ? waiting : undefined}
+          limit={<DistanceLimit pct={limitPct} editable={ceo && !IS_DEMO} />}
         />
       </div>
 
@@ -301,6 +329,12 @@ export default async function OperatingCostsPage({ searchParams }: { searchParam
         </p>
       ) : (
         <>
+          {oil && (
+            <div id="oc-oil" className="scroll-mt-32">
+              <OilChanges plan={oil.plan} cars={oil.cars} today={today} />
+            </div>
+          )}
+
           {/* Fixed monthly bills and additional costs: one card, two sections, one total (Fahad).
               Not overflow-hidden — the date picker opens below its field; the table rounds its own corners. */}
           <div id="oc-bills" className="scroll-mt-32">
@@ -356,6 +390,7 @@ export default async function OperatingCostsPage({ searchParams }: { searchParam
               other: round2(otherTotal - monthExtras),
               total: round2(data.totals.total + (full.commission ?? 0)),
               blankBills: data.bills.filter((x) => x.amount === null && x.fixed === null).length,
+              waitingDistance: journeys.filter((j) => j.status === 'waiting').length,
             }}
           />
         </div>

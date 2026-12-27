@@ -1,7 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { createClient } from '@/lib/supabase/server'
+import { createClient, createServiceClient } from '@/lib/supabase/server'
 import { IS_DEMO } from '@/lib/env'
 import { getSessionUser } from '@/lib/auth'
 import { isFinalized, setMonthClose } from '@/lib/month-close'
@@ -10,6 +10,7 @@ import { syncCloseTasks } from '@/lib/tasks-db'
 import { alaanInHalves } from '@/lib/alaan'
 import { ALAAN_FIELDS, ALAAN_FROM, alaanOpen, type AlaanField } from '@/lib/alaan-types'
 import { dayLabel, dueDay, isMonth, type HalfLine } from '@/lib/marketing-halves'
+import { oilPlanError, type OilPlan } from '@/lib/oil-types'
 import { CATEGORY_KEYS, isFuelGrade, type AlaanKind, type CostCategory, type FuelGrade, type Recurrence } from '@/components/operating-costs/categories'
 
 export interface CostResult {
@@ -473,6 +474,78 @@ export async function setCostsMonthFinalized(month: string, finalized: boolean):
   const r = await setMonthClose('costs', month, finalized, session.id, snapshot)
   if (!r.ok) return { ok: false, error: r.error }
   if (was !== finalized) await syncCloseTasks('costs', month, finalized, isFinalized)
+  revalidate()
+  return { ok: true }
+}
+
+// ── Extra distance and oil changes (060) ────────────────────────────────────
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const NOT_IN_DEMO: CostResult = { ok: false, error: 'This isn’t part of the preview.' }
+
+/** The CEO's answer to a day over the limit: approved pays the odometer, rejected the limit; null puts it back to waiting. */
+export async function decideJourney(id: string, decision: 'approved' | 'rejected' | null): Promise<CostResult> {
+  const session = await requireCeoSession()
+  if (!session) return { ok: false, error: 'Only the CEO can approve extra distance.' }
+  if (IS_DEMO) return NOT_IN_DEMO
+  if (!UUID.test(id) || (decision !== null && decision !== 'approved' && decision !== 'rejected')) return { ok: false, error: 'Unknown day.' }
+  // The database works out what is paid (trigger work_out_journey); only the server writes journeys.
+  const { data, error } = await createServiceClient()
+    .from('journeys')
+    .update({ decision, decided_by: decision ? session.id : null, decided_at: decision ? new Date().toISOString() : null })
+    .eq('id', id)
+    .in('status', ['waiting', 'approved', 'rejected'])
+    .select('work_date')
+  if (error?.message.includes('MONTH_FINALIZED')) return { ok: false, error: 'That month is finalized — reopen it first.' }
+  if (error) return { ok: false, error: (console.error('[decideJourney]', error.message), 'Could not save. Try again.') }
+  if (!data?.length) return { ok: false, error: 'That day has changed. Reload the page.' }
+  revalidate()
+  revalidatePath('/my-jobs')
+  return { ok: true }
+}
+
+async function saveSetting(key: string, value: unknown, by: string): Promise<CostResult> {
+  const { error } = await createServiceClient().from('app_settings').upsert({ key, value, updated_by: by, updated_at: new Date().toISOString() }, { onConflict: 'key' })
+  if (error) return { ok: false, error: (console.error('[saveSetting]', key, error.message), 'Could not save. Try again.') }
+  revalidate()
+  return { ok: true }
+}
+
+/** How far over the Google Maps distance is paid without asking. Journeys already sent keep the limit they were sent with. */
+export async function saveDistanceLimit(pct: number): Promise<CostResult> {
+  const session = await requireCeoSession()
+  if (!session) return { ok: false, error: 'Only the CEO can change this.' }
+  if (typeof pct !== 'number' || !Number.isFinite(pct) || pct < 0 || pct > 100) return { ok: false, error: 'Enter a percentage from 0 to 100.' }
+  if (IS_DEMO) return NOT_IN_DEMO
+  return saveSetting('journey_limit_pct', Math.round(pct * 10) / 10, session.id)
+}
+
+export async function saveOilPlan(plan: OilPlan): Promise<CostResult> {
+  const session = await requireAdminSession()
+  if (!session) return { ok: false, error: 'Only the office can change this.' }
+  const next = { km: Math.round(Number(plan?.km)), months: Math.round(Number(plan?.months)) }
+  const problem = oilPlanError(next)
+  if (problem) return { ok: false, error: problem }
+  if (IS_DEMO) return NOT_IN_DEMO
+  return saveSetting('oil_plan', next, session.id)
+}
+
+/** An oil change and its line under Vehicle costs, saved together. */
+export async function logOilChange(o: { inspectorId: string; date: string; odometer: number; cost: number; note: string }): Promise<CostResult> {
+  const session = await requireAdminSession()
+  if (!session) return { ok: false, error: 'Only the office can log an oil change.' }
+  if (IS_DEMO) return NOT_IN_DEMO
+  if (!UUID.test(o.inspectorId) || !DAY.test(o.date) || !Number.isInteger(o.odometer)) return { ok: false, error: 'Check the date and the odometer reading.' }
+  const cost = money(o.cost)
+  if (!Number.isFinite(cost) || cost <= 0) return { ok: false, error: 'Enter what it cost in AED.' }
+  const supabase = await createClient()
+  const { error } = await supabase.rpc('log_oil_change', { p_inspector: o.inspectorId, p_day: o.date, p_odometer: o.odometer, p_cost: cost, p_note: o.note ?? null })
+  if (error) {
+    if (needsMigration(error)) return { ok: false, error: 'Oil changes need the database update (060) first.' }
+    if (error.message.includes('ODOMETER_LOW')) return { ok: false, error: 'The odometer must be above the last change.' }
+    if (error.message.includes('BAD_DATE')) return { ok: false, error: 'Pick a date up to today.' }
+    return { ok: false, error: dbLockError(error, [o.date.slice(0, 7)]) ?? (console.error('[logOilChange]', error.message), 'Could not save. Try again.') }
+  }
   revalidate()
   return { ok: true }
 }

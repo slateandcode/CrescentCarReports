@@ -28,6 +28,8 @@ export interface CloseSummary {
   total: number
   /** Fixed bills with nothing typed for the month. */
   blankBills: number
+  /** Days of extra distance the CEO hasn't answered: they pay the limit. */
+  waitingDistance: number
 }
 
 /**
@@ -147,6 +149,11 @@ export function FinalizeBar({
               {summary.blankBills > 0 && (
                 <p className="rounded-xl bg-attention-muted px-3.5 py-2.5 text-[12.5px] leading-snug text-text-primary">
                   {summary.blankBills} fixed bill{summary.blankBills === 1 ? ' is' : 's are'} blank — blank counts as AED 0.
+                </p>
+              )}
+              {summary.waitingDistance > 0 && (
+                <p className="rounded-xl bg-attention-muted px-3.5 py-2.5 text-[12.5px] leading-snug text-text-primary">
+                  {summary.waitingDistance} day{summary.waitingDistance === 1 ? '' : 's'} of extra distance still to approve — not answered pays only the allowed distance.
                 </p>
               )}
               <p className="text-[12.5px] leading-snug text-text-secondary">Finalizing locks the month: no cost, bill, fuel or Alaan figure can change until you reopen it.</p>

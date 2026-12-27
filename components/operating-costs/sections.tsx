@@ -166,6 +166,8 @@ export function InspectorFuel({
   entry,
   locked,
   carMonth,
+  waiting,
+  limit,
 }: {
   data: Pick<OperatingCostsPage, 'fuel' | 'cars' | 'fuelPrices'>
   editableMonth: string | null
@@ -173,6 +175,10 @@ export function InspectorFuel({
   ceo: boolean
   /** "<Month> is finalized — …": nothing here can change (no inputs, no Edit car). */
   locked?: string | null
+  /** Days of extra distance to approve, per inspector (the section above). */
+  waiting?: Map<string, number>
+  /** The control for how far over Google Maps is paid. */
+  limit?: React.ReactNode
   /** YYYY-MM on screen, for Edit car's finalized check. */
   carMonth?: string
   /** Opens someone's job & travel breakdown; `closeHref` closes the open one (`openId`). */
@@ -221,6 +227,8 @@ export function InspectorFuel({
           editable={!locked && !!editableMonth && editableMonth.slice(0, 7) === data.fuelPrices.month}
         />
       )}
+
+      {limit}
 
       <div className={cn('grid grid-cols-2 gap-3 px-5 pb-5 sm:px-[22px]', ceo ? 'lg:grid-cols-4' : 'lg:grid-cols-3')}>
         {ceo ? (
@@ -301,6 +309,11 @@ export function InspectorFuel({
                   >
                     {linkText}
                   </Link>
+                  {!!waiting?.get(r.id) && (
+                    <a href="#approvals" className="mt-1 block w-fit rounded-full bg-attention-muted px-2.5 py-1 text-[12px] font-semibold text-attention hover:brightness-95">
+                      Check approval · {waiting.get(r.id)} to decide
+                    </a>
+                  )}
                 </div>
                 {!locked && <CarSettings variant="pencil" inspectors={inspectors} inspectorId={r.id} month={carMonth} prices={data.fuelPrices.available ? data.fuelPrices.grades : undefined} />}
               </div>

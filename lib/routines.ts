@@ -114,7 +114,7 @@ export const DEFAULTS: Record<Access, Partial<Record<RoutineKind, StepDef[]>>> =
       ...billing('end'),
       step('end-agency', 'Send the agency the month-end report', 'Agency', 'open', { href: '/marketing', note: 'Download the Google PDF once ad spend is in' }),
       step('end-set-aside', 'Set aside AED 2,500 for the agency', 'Agency', 'plain', { note: 'Send it to your personal account for safekeeping' }),
-      step('end-distance', 'Approve inspectors’ extra distance', 'Team & pay', 'open', { href: '/operating-costs', note: 'Odometer readings above the maps estimate' }),
+      step('end-distance', 'Approve inspectors’ extra distance', 'Team & pay', 'open', { href: '/operating-costs#approvals', note: 'Odometer readings above the maps estimate' }),
       step('end-salaries', 'Pay salaries', 'Team & pay', 'open', { href: '/payroll', note: 'After commission is checked in Payroll' }),
       reconcile('end'),
       step('end-pnl', 'Review profit & loss', 'Cash & review', 'open', { href: '/pnl', note: 'Check the month before it is final' }),
