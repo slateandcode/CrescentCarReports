@@ -21,7 +21,7 @@ import {
   seedDefaultChecklist,
 } from '@/lib/report-utils'
 import { PAINT_PANELS, PAINT_SECTION_ID, PAINT_SHORT, generateAccidentComment } from '@/lib/issues'
-import { JOB_MINUTES, googleMapsUrl, hmToMinutes, jobTypeOf, timeLabel, weekdayOf, WEEKDAYS, type Booking } from '@/lib/booking-types'
+import { JOB_MINUTES, hmToMinutes, jobTypeOf, timeLabel, wazeUrl, weekdayOf, WEEKDAYS, type Booking } from '@/lib/booking-types'
 import { PHOTO_BUCKET, normalizePhoneForWa } from '@/lib/utils'
 import type {
   AnyRecommendation,
@@ -2404,9 +2404,8 @@ export interface TraineeSessionJob {
   packageName: string
   buyer: { shown: string | null; dial: string | null }
   seller: { shown: string | null; dial: string | null }
-  /** Google Maps: the exact pin when the customer shared one, else the coordinates / address. */
-  mapsUrl: string
-  exactPin: boolean
+  /** Waze, or Google Maps for a pin only its link knows. */
+  navigateUrl: string
   mainId: string
   mainName: string
   /** The trainee's own report, when started. */
@@ -2452,8 +2451,7 @@ export async function getTraineeSessions(traineeId: string, from: string, to: st
         packageName: b.package_name || PKG_LABEL[pkgOf(b.package_id)],
         buyer: { shown: shownPhone(b.customer_phone), dial: dialPhone(b.customer_phone) },
         seller: { shown: shownPhone(b.seller_phone), dial: dialPhone(b.seller_phone) },
-        mapsUrl: b.location_url || googleMapsUrl({ location_lat: b.location_lat ?? null, location_lng: b.location_lng ?? null, address: b.address, emirate: b.emirate }),
-        exactPin: Boolean(b.location_url || (b.location_lat != null && b.location_lng != null)),
+        navigateUrl: b.location_lat == null && b.location_url ? b.location_url : wazeUrl({ location_lat: b.location_lat ?? null, location_lng: b.location_lng ?? null, address: b.address, emirate: b.emirate }),
         mainId: r.main_inspector_id,
         mainName: nameOf.get(r.main_inspector_id) ?? 'Inspector',
         reportId: rep?.id ?? null,

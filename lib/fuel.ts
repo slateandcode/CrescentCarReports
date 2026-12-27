@@ -1,6 +1,7 @@
 import { IS_DEMO } from '@/lib/env'
 import { firstLegDate, getTravelLegs, type TravelLeg } from '@/lib/travel-legs'
 import { readRouteLegs } from '@/lib/auto-routes'
+import { paidLegs, readSentJourneys } from '@/lib/journeys'
 import { POLICY } from '@/lib/scheduling'
 import type { FuelGrade, FuelPrice, InspectorCar } from '@/components/operating-costs/categories'
 
@@ -14,10 +15,12 @@ import type { FuelGrade, FuelPrice, InspectorCar } from '@/components/operating-
  *                      latest earlier month's price when the month has none;
  *                      else the full-tank cost ÷ its real-world range (025);
  *                      else AED 0.40. Per DAY: each day uses its own month's rate
- *   km per day       = Σ that inspector's travel legs that day: worked out from
- *                      the day's jobs (lib/auto-routes.ts, home → jobs → home),
- *                      or recorded: a trip the inspector started on My Jobs
- *                      (lib/trips.ts), or the report's old Travel questions. A day with completed jobs and no legs (an
+ *   km per day       = the day's journey once it was sent (lib/journeys.ts: the
+ *                      odometer, or Maps + 10% when it was over that and not
+ *                      approved). Otherwise Σ that inspector's travel legs that
+ *                      day: worked out from the day's jobs (lib/auto-routes.ts,
+ *                      home → jobs → home), or recorded by an earlier version (a
+ *                      started trip, the report's old Travel questions). A day with completed jobs and no legs (an
  *                      older one, or a place we can't locate) counts 90 km per
  *                      job, flagged "estimated", up to the end of 2026; from
  *                      2027 such a day earns no fuel (NO_ESTIMATE_FROM)
@@ -250,8 +253,13 @@ const lastDay = (ym: string) => `${ym}-${String(new Date(Date.UTC(Number(ym.slic
  * don't cover — except the oldest demo month, which stays "estimated".
  */
 export async function readTravelLegs(opts: { from: string; to: string; inspectorId?: string; service?: boolean }): Promise<TravelLeg[]> {
-  const recorded = await readRecordedLegs(opts)
-  return IS_DEMO ? recorded : [...recorded, ...(await readRouteLegs(opts, recorded))]
+  const [recorded, journeys] = await Promise.all([readRecordedLegs(opts), readSentJourneys(opts)])
+  if (IS_DEMO) return recorded
+  const legs = [...recorded, ...(await readRouteLegs(opts, recorded))]
+  if (!journeys.length) return legs
+  // A sent journey is the whole day: nothing else counted beside it.
+  const sent = new Set(journeys.map((j) => `${j.inspectorId}|${j.date}`))
+  return [...legs.filter((l) => !sent.has(`${l.inspector_id}|${l.work_date}`)), ...journeys.flatMap(paidLegs)]
 }
 
 async function readRecordedLegs(opts: { from: string; to: string; inspectorId?: string; service?: boolean }): Promise<TravelLeg[]> {

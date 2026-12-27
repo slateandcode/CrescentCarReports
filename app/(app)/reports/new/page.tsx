@@ -3,7 +3,7 @@ import { ArrowLeft } from 'lucide-react'
 import { requireUser } from '@/lib/auth'
 import { getTraineeLookup } from '@/lib/payroll'
 import { getUnstartedJobsToday } from '@/lib/bookings-data'
-import { timeLabel, isCashDue } from '@/lib/booking-types'
+import { cashToCollect, timeLabel } from '@/lib/booking-types'
 import { PackageSelector } from '@/components/reports/PackageSelector'
 import { BookedJobsFirst } from './BookedJobsFirst'
 import { TraineePackagePicker } from './TraineePackagePicker'
@@ -35,7 +35,6 @@ export default async function NewReportPage() {
       ) : booked.length > 0 ? (
         <BookedJobsFirst
           today={today}
-          holder={session.profile.full_name}
           jobs={booked.map((b) => ({
             id: b.id,
             date: b.inspection_date,
@@ -43,7 +42,7 @@ export default async function NewReportPage() {
             reportId: null,
             reportStatus: null,
             status: b.booking_status,
-            cashDue: isCashDue(b) ? Number(b.total_price ?? 0) : null,
+            cashDue: cashToCollect(b) || null,
             customer: b.customer_name || 'Customer',
             car: [b.car_year, b.car_make, b.car_model].filter(Boolean).join(' ') || 'Vehicle not entered',
           }))}

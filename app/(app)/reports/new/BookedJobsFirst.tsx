@@ -2,7 +2,8 @@
 
 import { useState } from 'react'
 import { PackageSelector } from '@/components/reports/PackageSelector'
-import { StartJobButton, type StartJobInfo } from '@/components/today/StartJobButton'
+import { StartJobButton } from '@/components/today/StartJobButton'
+import type { StartJobInfo } from '@/components/today/useStartJob'
 
 /**
  * Asked before "Choose a package" when the inspector still has booked jobs to
@@ -10,7 +11,7 @@ import { StartJobButton, type StartJobInfo } from '@/components/today/StartJobBu
  * (cash gate included); picking a package instead would add a second job for the
  * same car and count its money twice. A real walk-in is one tap away.
  */
-export function BookedJobsFirst({ jobs, today, holder }: { jobs: (StartJobInfo & { time: string })[]; today: string; holder: string }) {
+export function BookedJobsFirst({ jobs, today }: { jobs: (StartJobInfo & { time: string; customer: string; car: string })[]; today: string }) {
   const [walkIn, setWalkIn] = useState(false)
 
   if (walkIn) {
@@ -41,7 +42,7 @@ export function BookedJobsFirst({ jobs, today, holder }: { jobs: (StartJobInfo &
                 <span className="font-semibold tabular-nums text-text-primary">{j.time}</span> · {j.customer} · <span className="tabular-nums">{j.id}</span>
               </p>
             </div>
-            <StartJobButton job={j} today={today} holder={holder} size="lg" />
+            <StartJobButton job={j} today={today} size="lg" />
           </li>
         ))}
       </ul>

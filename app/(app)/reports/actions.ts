@@ -5,7 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createClient, createServiceClient, isServiceConfigured } from '@/lib/supabase/server'
 import { IS_DEMO } from '@/lib/env'
-import { getSessionUser } from '@/lib/auth'
+import { getSessionUser, inspects } from '@/lib/auth'
 import { triggerPdfPrerender } from '@/lib/pdf-prerender'
 import { generatePublicId } from '@/lib/utils'
 import { computeCounts, mergeFindings, seedDefaultChecklist } from '@/lib/report-utils'
@@ -13,6 +13,7 @@ import { validateForCompletion } from '@/lib/report-validation'
 import { VALID_BRANDS } from '@/lib/report-brand'
 import { trainingCompletionError } from '@/lib/training'
 import { jobCompletionError } from '@/lib/report-job'
+import { unsentYesterday } from '@/lib/journeys'
 import { cancelWalkInJobs, createWalkInJob, syncWalkInJob, walkInJobsOf, type WalkInInput } from '@/lib/walk-in'
 import { getTraineeLookup } from '@/lib/payroll'
 import type {
@@ -193,6 +194,8 @@ export interface SaveResult {
    *  error. */
   conflict?: boolean
   updated_at?: string
+  /** completeReport: yesterday (YYYY-MM-DD) when that day's journey was never sent. */
+  unsentJourney?: string | null
   counts?: ReturnType<typeof computeCounts>
   critical_findings?: CriticalFinding[]
 }
@@ -462,8 +465,8 @@ export async function completeReport(id: string): Promise<SaveResult> {
 
   // Pre-render the PDF into the cache so the download is instant for the inspector
   // and the customer (the report is final at completion).
-  await triggerPdfPrerender(id)
-  return { ok: true, updated_at: data.updated_at }
+  const [, unsentJourney] = await Promise.all([triggerPdfPrerender(id), inspects(session) ? unsentYesterday(session.id) : null])
+  return { ok: true, updated_at: data.updated_at, unsentJourney }
 }
 
 /** Move a completed report back to draft for further edits. */

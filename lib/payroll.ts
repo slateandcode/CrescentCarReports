@@ -8,6 +8,7 @@ import { driverOf, fuelDays, fuelRate, readTravelLegs, summariseFuel, type FuelD
 import { LEG_TYPE_LABELS, dayChain, type TravelLeg } from '@/lib/travel-legs'
 import { normCar, type FuelPrice, type InspectorCar } from '@/components/operating-costs/categories'
 import { readFuelPrices } from '@/lib/fuel-prices'
+import { readSentJourneys, type SentJourney } from '@/lib/journeys'
 
 /**
  * Business → Payroll server data (/payroll CEO, /my-salary everyone who
@@ -408,6 +409,8 @@ interface Context {
   /** The monthly pump prices (051); empty before it. */
   prices: FuelPrice[]
   legs: TravelLeg[]
+  /** Journeys sent from My Jobs (060): the odometer behind each day. */
+  journeys: SentJourney[]
 }
 
 /** The setting in force for `ym`: the latest one effective on or before it. */
@@ -636,13 +639,14 @@ function totalsOf(lines: PayLine[]): PayTotals {
 }
 
 /** The daily ledger: every day with a car or travel, oldest first. */
-function ledgerOf(cars: PayCar[], days: FuelDay[]): PayDay[] {
+function ledgerOf(cars: PayCar[], days: FuelDay[], journeys: SentJourney[]): PayDay[] {
   const dates = [...new Set([...cars.map((c) => c.date), ...days.map((d) => d.date)])].sort()
   return dates.map((date) => {
     const dayCars = cars.filter((c) => c.date === date)
     const f = days.find((d) => d.date === date)
     const commission = round2(dayCars.reduce((a, c) => a + (c.commission ?? 0), 0))
     const allowance = round2(f?.allowance ?? 0)
+    const j = journeys.find((x) => x.date === date)
     return {
       date,
       cars: dayCars,
@@ -653,6 +657,7 @@ function ledgerOf(cars: PayCar[], days: FuelDay[]): PayDay[] {
       variable: round2(commission + allowance),
       chain: f ? dayChain(f.legs) : '',
       legs: (f?.legs ?? []).map((l) => ({ from: l.from_label, to: l.to_label, type: LEG_TYPE_LABELS[l.leg_type] ?? 'Travel', km: l.distance_km, source: l.distance_source })),
+      ...(j && { mapsKm: j.mapsKm, odoStart: j.startKm, odoEnd: j.endKm, paidKm: j.paidKm }),
     }
   })
 }
@@ -663,7 +668,7 @@ async function loadContext(c: Db | null, from: string, to: string, opts: { setti
   // so read a few days either side and let the grouping decide the month.
   const start = shiftDay(`${from}-01`, -3)
   const end = shiftDay(`${addYm(to, 1)}-01`, 3)
-  const [people, settings, adjustments, payments, fuel, reports, cars, legs, prices] = await Promise.all([
+  const [people, settings, adjustments, payments, fuel, reports, cars, legs, prices, journeys] = await Promise.all([
     readPeople(c),
     opts.settings ? Promise.resolve(opts.settings) : readSettings(c),
     readAdjustments(c, from, to),
@@ -673,8 +678,9 @@ async function loadContext(c: Db | null, from: string, to: string, opts: { setti
     readCars(c),
     opts.travel === false ? Promise.resolve([]) : readTravelLegs({ from: `${from}-01`, to: shiftDay(`${addYm(to, 1)}-01`, -1), inspectorId: opts.inspectorId, service: opts.service }),
     readFuelPrices(c),
+    opts.travel === false ? Promise.resolve([]) : readSentJourneys({ from: `${from}-01`, to: shiftDay(`${addYm(to, 1)}-01`, -1), inspectorId: opts.inspectorId, service: opts.service }),
   ])
-  return { people, settings, adjustments, payments, fuel, reports, cars, prices, legs }
+  return { people, settings, adjustments, payments, fuel, reports, cars, prices, legs, journeys }
 }
 
 /**
@@ -763,7 +769,7 @@ export async function getPayrollPage(sp: { m?: string; staff?: string }): Promis
     lines,
     totals: totalsOf(lines),
     history,
-    selected: sel ? { line: sel, cars: selCars, ledger: ledgerOf(selCars, fuel.get(`${sel.id}|${month}`) ?? []) } : null,
+    selected: sel ? { line: sel, cars: selCars, ledger: ledgerOf(selCars, fuel.get(`${sel.id}|${month}`) ?? [], ctx.journeys.filter((j) => j.inspectorId === sel.id)) } : null,
   }
 }
 
@@ -778,7 +784,7 @@ async function payslip(personId: string, month: string, service: boolean): Promi
   const line = lines.find((l) => l.id === personId)
   if (!line) return null
   const mine = cars.get(personId) ?? []
-  return { line, cars: mine, ledger: ledgerOf(mine, fuel.get(`${personId}|${month}`) ?? []), car: ctx.cars.find((x) => x.inspector_id === personId) ?? null }
+  return { line, cars: mine, ledger: ledgerOf(mine, fuel.get(`${personId}|${month}`) ?? [], ctx.journeys.filter((j) => j.inspectorId === personId)), car: ctx.cars.find((x) => x.inspector_id === personId) ?? null }
 }
 
 /**
@@ -834,7 +840,7 @@ export async function getStaffRange(personId: string, months: string[], opts: { 
   const got = months.flatMap((m) => {
     const { lines, cars } = monthLines(ctx, jobs, fuel, m)
     const line = lines.find((l) => l.id === personId)
-    return line ? [{ month: m, line, ledger: ledgerOf(cars.get(personId) ?? [], fuel.get(`${personId}|${m}`) ?? []) }] : []
+    return line ? [{ month: m, line, ledger: ledgerOf(cars.get(personId) ?? [], fuel.get(`${personId}|${m}`) ?? [], ctx.journeys.filter((j) => j.inspectorId === personId)) }] : []
   })
   if (!got.length) return null
   return {
@@ -856,7 +862,7 @@ export async function getPayslips(staff: string, rawMonth: string | undefined, o
   const picked = staff === 'all' ? lines.filter((l) => l.configured) : lines.filter((l) => l.id === staff)
   return { month, label: monthLabel(month), slips: picked.map((line) => {
     const mine = cars.get(line.id) ?? []
-    return { line, cars: mine, ledger: ledgerOf(mine, fuel.get(`${line.id}|${month}`) ?? []) }
+    return { line, cars: mine, ledger: ledgerOf(mine, fuel.get(`${line.id}|${month}`) ?? [], ctx.journeys.filter((j) => j.inspectorId === line.id)) }
   }) }
 }
 

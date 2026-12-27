@@ -1,11 +1,15 @@
 import 'server-only'
 import { allowAiCall } from '@/lib/ai-rate-limit'
-import { estimateDrive, pointOf, type Place } from '@/lib/travel'
+import { estimateDrive, pointOf, type LatLng, type Place } from '@/lib/travel'
+import { createServiceClient, isServiceConfigured } from '@/lib/supabase/server'
 
 /**
- * Road distance for a trip an inspector starts: the real drive from Google's
- * Routes API when GOOGLE_MAPS_API_KEY is set, else (no key, over the limit, a
- * slow or failed lookup) the app's own estimate — so a trip can always start.
+ * Road distance between two places: the real drive from Google's Routes API
+ * when GOOGLE_MAPS_API_KEY is set, else (no key, over the limit, a slow or
+ * failed lookup) the app's own estimate. Google charges per request, so every
+ * answer is kept for good (road_distances, 060): the same drive is only ever
+ * asked for once, whoever opens whichever page. Estimates aren't kept, so they
+ * become real distances once Google can answer.
  * Server only: the key never reaches the browser.
  */
 export interface RoadDistance {
@@ -15,28 +19,58 @@ export interface RoadDistance {
 }
 
 const TIMEOUT_MS = 5000
-const cache = new Map<string, RoadDistance>()
-const CACHE_MAX = 500
 
 export const hasMapsKey = () => Boolean(process.env.GOOGLE_MAPS_API_KEY?.trim())
 
-export async function roadDistance(userId: string, from: Place, to: Place, departMin: number): Promise<RoadDistance | null> {
-  const a = pointOf(from)
-  const b = pointOf(to)
-  if (!a || !b) return null
-  const est = estimateDrive(from, to, departMin)
-  const estimate: RoadDistance | null = est.km == null ? null : { km: est.km, minutes: est.minutes, source: 'estimate' }
-  if (!hasMapsKey()) return estimate
+export interface Drive {
+  from: Place
+  to: Place
+  departMin: number
+}
+/** Four decimals (about 10 m): the precision a drive is saved under. */
+const r4 = (n: number) => Math.round(n * 1e4) / 1e4
+const keyOf = (a: LatLng, b: LatLng) => [...a, ...b].map((n) => n.toFixed(4)).join(',')
 
-  const key = [...a, ...b].map((n) => n.toFixed(4)).join(',')
-  const hit = cache.get(key)
-  if (hit) return hit
-  if (!(await allowAiCall(userId, 'route'))) return estimate
-  const road = await googleDrive(a, b)
-  if (!road) return estimate
-  if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!)
-  cache.set(key, road)
-  return road
+/** One answer per drive, in order; null when a place isn't on the map. */
+export async function roadDistances(userId: string, drives: Drive[]): Promise<(RoadDistance | null)[]> {
+  const ends = drives.map((d) => {
+    const a = pointOf(d.from)
+    const b = pointOf(d.to)
+    return a && b ? { a: a.map(r4) as LatLng, b: b.map(r4) as LatLng } : null
+  })
+  const known = new Map<string, RoadDistance | null>()
+  const wanted = ends.filter((e) => e !== null)
+  const save = isServiceConfigured()
+  if (save && wanted.length) {
+    const { data, error } = await createServiceClient()
+      .from('road_distances')
+      .select('from_lat, from_lng, to_lat, to_lng, km, minutes')
+      .in('from_lat', [...new Set(wanted.map((e) => e.a[0]))])
+      .in('to_lat', [...new Set(wanted.map((e) => e.b[0]))])
+    if (error) console.error('[roadDistances] saved ones not read', error.message)
+    for (const r of data ?? []) known.set(keyOf([Number(r.from_lat), Number(r.from_lng)], [Number(r.to_lat), Number(r.to_lng)]), { km: Number(r.km), minutes: r.minutes, source: 'maps' })
+  }
+  if (hasMapsKey()) {
+    const missing = new Map(wanted.filter((e) => !known.has(keyOf(e.a, e.b)) && keyOf(e.a, e.a) !== keyOf(e.b, e.b)).map((e) => [keyOf(e.a, e.b), e]))
+    await Promise.all(
+      [...missing].map(async ([key, e]) => {
+        const road = (await allowAiCall(userId, 'route')) ? await googleDrive(e.a, e.b) : null
+        if (!road) return
+        known.set(key, road)
+        if (!save) return
+        const { error } = await createServiceClient()
+          .from('road_distances')
+          .upsert({ from_lat: e.a[0], from_lng: e.a[1], to_lat: e.b[0], to_lng: e.b[1], km: road.km, minutes: road.minutes }, { ignoreDuplicates: true })
+        if (error) console.error('[roadDistances] not saved', error.message)
+      }),
+    )
+  }
+  return drives.map((d, i) => {
+    const e = ends[i]
+    if (!e) return null
+    const est = estimateDrive(d.from, d.to, d.departMin)
+    return known.get(keyOf(e.a, e.b)) ?? (est.km == null ? null : { km: est.km, minutes: est.minutes, source: 'estimate' })
+  })
 }
 
 /** Compute Routes, its cheapest tier (no live traffic, distance and time only). Null on any failure. */

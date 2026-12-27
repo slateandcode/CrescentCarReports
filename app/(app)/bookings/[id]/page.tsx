@@ -18,7 +18,7 @@ import {
   timeLabel,
   aedFromFils,
   areaOf,
-  isCashDue,
+  cashToCollect,
 } from '@/lib/booking-types'
 import { B2B_ACCOUNTS, isB2B } from '@/lib/b2b-accounts'
 import { getInspectorsLite } from '@/lib/bookings-data'
@@ -125,15 +125,12 @@ export default async function BookingDetailPage({
             // report here too, cash gate included (the cash is in their hand).
             <StartJobButton
               today={today}
-              holder={profile.full_name}
               job={{
                 id: b.id,
                 date: b.inspection_date,
                 reportId: b.report_id,
                 reportStatus: b.booking_status === 'report_sent' ? 'completed' : null,
-                cashDue: isCashDue(b) ? Number(b.total_price ?? 0) : null,
-                customer: b.customer_name || 'Customer',
-                car: vehicle || 'Vehicle',
+                cashDue: cashToCollect(b) || null,
               }}
             />
           )

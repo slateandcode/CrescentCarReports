@@ -239,6 +239,12 @@ export function googleMapsUrl(
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(where)}`
 }
 
+/** Turn-by-turn in Waze: the exact pin when there is one, else a search. */
+export function wazeUrl(b: Pick<Booking, 'location_lat' | 'location_lng' | 'address' | 'emirate'>): string {
+  if (b.location_lat != null && b.location_lng != null) return `https://waze.com/ul?ll=${b.location_lat},${b.location_lng}&navigate=yes`
+  return `https://waze.com/ul?q=${encodeURIComponent([b.address, b.emirate, 'UAE'].filter(Boolean).join(', '))}&navigate=yes`
+}
+
 /**
  * Formats a FILS money value (amount_paid / discount_amount) as an AED string.
  * Shows up to 2 decimals only when a percentage code left a fractional amount
@@ -499,4 +505,10 @@ export function weekdayOf(date: string): number {
  */
 export function isCashDue(b: Pick<Booking, 'payment_method' | 'cash_collected_at' | 'booking_status'>): boolean {
   return b.payment_method === 'cash' && !b.cash_collected_at && b.booking_status !== 'cancelled'
+}
+
+/** AED to have in hand before the report starts: a cash job's price, or what is left after a deposit (client, Dec 2026). */
+export function cashToCollect(b: Pick<Booking, 'payment_method' | 'cash_collected_at' | 'booking_status' | 'deposit_aed' | 'total_price' | 'paid_at' | 'balance_paid_at'>): number {
+  if (b.booking_status === 'cancelled') return 0
+  return isCashDue(b) ? Number(b.total_price ?? 0) : balanceDue(b)
 }

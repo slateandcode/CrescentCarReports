@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation'
 import { ArrowLeft } from 'lucide-react'
 import { inspects, requireUser } from '@/lib/auth'
 import { getInspectorNames, getReportById } from '@/lib/data'
+import { vehicleTitle } from '@/lib/report-utils'
 import { getJobContext } from '@/lib/report-job'
 import { ReportEditor } from '@/components/reports/ReportEditor'
 
@@ -28,14 +29,19 @@ export default async function EditReportPage({ params }: { params: Promise<{ id:
   // (manager, inspectors, trainees) start reports from My Jobs; the CEO from Reports.
   const back = inspects(session) ? { href: '/my-jobs', label: 'My Jobs' } : { href: '/reports', label: 'Reports' }
 
+  const car = vehicleTitle(report)
+
   return (
     <div>
-      <Link
-        href={back.href}
-        className="no-print mb-1 inline-flex min-h-[36px] items-center gap-1.5 text-sm text-text-secondary hover:text-text-primary"
-      >
-        <ArrowLeft size={16} /> {back.label}
-      </Link>
+      <div className="no-print -mx-4 -mt-5 mb-5 flex items-center gap-3 border-b border-border px-3 py-2 sm:-mx-6 sm:px-6">
+        <Link
+          href={back.href}
+          className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg bg-[#ffbf00] px-3 text-[13px] font-bold text-[#111] transition-[filter] hover:brightness-95"
+        >
+          <ArrowLeft size={14} /> {back.label}
+        </Link>
+        {car && <span className="truncate text-[13px] font-semibold text-text-primary">{car}</span>}
+      </div>
       <ReportEditor
         report={report}
         inspectorName={inspectorName}

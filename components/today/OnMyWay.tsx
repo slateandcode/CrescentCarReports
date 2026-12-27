@@ -88,15 +88,14 @@ function Segmented<T extends string>({ label, value, options, onChange }: { labe
 export function OnMyWay({ job, inspector, className }: { job: MyJob; inspector: string; className?: string }) {
   const sheetId = useId()
   const [open, setOpen] = useState(false)
-  const [who, setWho] = useState<Who>(job.phone ? 'buyer' : 'seller')
+  const [who, setWho] = useState<Who>(job.buyer.dial ? 'buyer' : 'seller')
   const [lang, setLang] = useState<Lang>('en')
   const [base, setBase] = useState<{ eta: number; basis: string } | null>(null)
   const [nudge, setNudge] = useState(0)
   const [copied, setCopied] = useState(false)
 
-  if (!job.phone && !job.sellerPhone) return null
-  const dial = who === 'buyer' ? job.phone : job.sellerPhone
-  const shown = who === 'buyer' ? job.phoneLabel : job.sellerPhoneLabel
+  if (!job.buyer.dial && !job.seller.dial) return null
+  const { dial, shown } = who === 'buyer' ? job.buyer : job.seller
   const eta = (base?.eta ?? hmToMinutes(job.slot)) + nudge
   const text = message({ lang, who, customer: job.customer, car: job.car, inspector, eta })
 
@@ -141,7 +140,7 @@ export function OnMyWay({ job, inspector, className }: { job: MyJob; inspector: 
           </div>
 
           {/* Who: the buyer by default; the seller only when their number came in. */}
-          {job.phone && job.sellerPhone ? (
+          {job.buyer.dial && job.seller.dial ? (
             <Segmented
               label="Send to"
               value={who}

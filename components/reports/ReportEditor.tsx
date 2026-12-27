@@ -6,6 +6,9 @@ import { getTemplate } from '@/lib/report-templates'
 import { brandConfig } from '@/lib/report-brand'
 import { computeCounts, overallScore, recommendationFromScore, normalizeRecommendation, vehicleTitle } from '@/lib/report-utils'
 import { validateForCompletion } from '@/lib/report-validation'
+import Link from 'next/link'
+import { AskDialog } from '@/components/my-jobs/AskDialog'
+import askStyles from '@/components/my-jobs/ask.module.css'
 import { saveReport, completeReport, reopenReport, type ReportPatch } from '@/app/(app)/reports/actions'
 import { deletePhoto, pathFromStorageUrl } from '@/lib/photo-client'
 import { PAINT_SECTION_ID } from '@/lib/issues'
@@ -649,6 +652,9 @@ export function ReportEditor({
     openTab('Summary', 'problems')
   }
 
+  // The day before's journey was never sent: said after every completed report until it is.
+  const [unsentJourney, setUnsentJourney] = useState<string | null>(null)
+
   async function onComplete() {
     setCompleteError(null)
     // What's missing is listed on Summary: go there instead of repeating it.
@@ -702,6 +708,7 @@ export function ReportEditor({
     // completion write, froze autosave and silently dropped the work.
     if (result.updated_at) baselineUpdatedAt.current = result.updated_at
     setStatus('completed')
+    if (result.unsentJourney) setUnsentJourney(result.unsentJourney)
   }
 
   // Reverse the Completed tick — move a completed report back to draft.
@@ -744,7 +751,7 @@ export function ReportEditor({
     // Every uploader / adjuster below retires replaced files into this editor's
     // deferred cleanup queue instead of deleting them on the spot.
     <PhotoCleanupContext.Provider value={retirePhoto}>
-    <div ref={pageRef} className="pb-36">
+    <div ref={pageRef} className="pb-44 md:pb-36">
       <ReportTopBar
         reference={report.report_reference}
         pkg={report.package_type}
@@ -1208,6 +1215,17 @@ export function ReportEditor({
           vehicle_model: form.vehicle_model,
         })}
       />
+      {unsentJourney && (
+        <AskDialog title="Send yesterday’s journey" onClose={() => setUnsentJourney(null)}>
+          <p>This report is completed. Yesterday’s journey hasn’t been sent yet.</p>
+          <Link href={`/my-jobs?date=${unsentJourney}#journey`} className={askStyles.yes}>
+            Open yesterday’s journey
+          </Link>
+          <button type="button" onClick={() => setUnsentJourney(null)}>
+            Later
+          </button>
+        </AskDialog>
+      )}
     </div>
     </PhotoCleanupContext.Provider>
   )

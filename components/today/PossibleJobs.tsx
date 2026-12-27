@@ -1,4 +1,5 @@
 import { Phone } from 'lucide-react'
+import { formatMinutes, hmToMinutes } from '@/lib/booking-types'
 import type { MyPossibleJob } from '@/lib/my-day'
 import { cn } from '@/lib/utils'
 
@@ -53,7 +54,7 @@ export function PossibleJobs({ jobs, dayWord, className }: { jobs: MyPossibleJob
                       {j.car} · {j.area}
                     </p>
                     <p className="text-[13px] text-text-secondary">
-                      {j.packageName} · <span className="tabular-nums">{aed(j.price)}</span> · until <span className="tabular-nums">{j.endTime}</span>
+                      {j.packageName} · <span className="tabular-nums">{aed(j.price)}</span> · until <span className="tabular-nums">{formatMinutes(hmToMinutes(j.slot) + j.minutes)}</span>
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:max-w-[220px] sm:flex-col sm:items-end sm:text-right">
@@ -61,9 +62,9 @@ export function PossibleJobs({ jobs, dayWord, className }: { jobs: MyPossibleJob
                       <span className="font-semibold text-fail">Not confirmed</span>
                       <span className="block text-text-secondary">{j.followUp === 'customer' ? 'Follow up with the customer' : 'Wait for manager instruction'}</span>
                     </p>
-                    {j.followUp === 'customer' && j.phone && (
+                    {j.followUp === 'customer' && j.buyer.dial && (
                       <a
-                        href={`tel:+${j.phone}`}
+                        href={`tel:+${j.buyer.dial}`}
                         className="inline-flex min-h-[40px] items-center gap-1.5 rounded-input border border-border px-3 text-[13px] font-semibold text-text-primary transition-colors hover:bg-subtle"
                       >
                         <Phone size={14} /> Call

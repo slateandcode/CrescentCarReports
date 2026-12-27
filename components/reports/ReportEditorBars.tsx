@@ -143,7 +143,8 @@ export function StickyReportActions({
   const completed = status === 'completed'
   const waUrl = whatsappShareUrl(customerPhone, vehicleLabel)
   return (
-    <div className="no-print fixed inset-x-0 bottom-0 z-20 border-t border-border bg-surface/95 px-4 pb-[env(safe-area-inset-bottom)] pt-2.5 backdrop-blur">
+    // On phones it sits on top of the bottom menu (MobileBottomNav, 62px).
+    <div className="no-print fixed inset-x-0 bottom-[calc(62px+env(safe-area-inset-bottom))] z-20 border-t border-border bg-surface/95 px-4 pt-2.5 backdrop-blur md:bottom-0 md:pb-[env(safe-area-inset-bottom)]">
       <div className="mx-auto max-w-6xl space-y-2">
         {/* Completed tick — grey when draft, gold when completed. Reversible. */}
         <button

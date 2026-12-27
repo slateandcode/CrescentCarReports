@@ -8,9 +8,10 @@ import type { LegType, TravelLeg } from './travel-legs-types'
  * The day's drives, worked out from the jobs themselves: home → each inspected
  * car in time order → home, km from the same area model the report's Travel
  * questions used. The questions are gone from the report (client brief, Dec
- * 2026). Legs recorded back then still win, and so do the trips an inspector
- * starts on My Jobs (lib/trips.ts): on a day with those, only the drives nobody
- * tapped are added.
+ * 2026). Legs recorded back then still win, and so do the trips inspectors
+ * started on My Jobs from 20 Dec 2026 until the day's journey replaced them: on
+ * a day with those, only the drives nobody tapped are added. A day whose journey
+ * was sent (lib/journeys.ts) uses that instead of anything here.
  * Server only.
  */
 

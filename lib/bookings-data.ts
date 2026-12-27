@@ -43,6 +43,7 @@ import { ACTIVE_STATUSES, crewOf, getInspectorsLite, itemOf, loadWorld, runAutoD
 import { noticeMessage, type NoticeKind } from './customer-notices'
 import { logDispatchEvent, readDispatchEvents, type DispatchEvent } from './dispatch-events'
 import { isB2B } from '@/lib/b2b-accounts'
+import { laneOrder } from '@/components/bookings/v2/laneTones'
 
 /**
  * Server-side booking queries. RLS already scopes rows — admins see every
@@ -865,10 +866,11 @@ export function paymentMark(b: Booking): PaymentMark {
 const aedLabel = (n: number) => `AED ${Math.round(n).toLocaleString('en-AE')}`
 
 /** One inspector's day plan (My Jobs instructions, Home). */
-export async function getDayPlanFor(inspectorId: string, date: string): Promise<DayPlan | null> {
+/** One person's day plan, and their colour on the team schedule. */
+export async function getDayPlanFor(inspectorId: string, date: string): Promise<(DayPlan & { tone: number }) | null> {
   const world = await loadWorld(date, date)
   const crew = world.ctx.team.find((c) => c.id === inspectorId)
-  return crew ? planDay(world.ctx, crew, date) : null
+  return crew ? { ...planDay(world.ctx, crew, date), tone: laneOrder(world.ctx.team)[inspectorId] ?? 0 } : null
 }
 
 // ── Assign panel ─────────────────────────────────────────────────────────────

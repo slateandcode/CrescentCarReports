@@ -16,6 +16,8 @@ import {
   PAYMENT_METHODS,
   SOURCE_LABELS,
   TRAVEL_FEE_AED,
+  balanceDue,
+  cashToCollect,
   dubaiInstant,
   hmToMinutes,
   isCashDue,
@@ -60,7 +62,7 @@ export interface BookingActionResult {
   fpwWith?: string[]
   /** createManualBooking: false = the booking was made but the seller's number / Maps link didn't save. */
   detailsSaved?: boolean
-  /** createReportFromBooking: a cash job — confirm collection before starting. */
+  /** createReportFromBooking: money to collect in cash — confirm it before starting. */
   code?: 'CASH_GATE'
 }
 
@@ -968,59 +970,6 @@ export async function markNoticeHandled(noticeId: string): Promise<BookingAction
   return { ok: true }
 }
 
-/**
- * Deposit job: the inspector collected the balance in cash (My Jobs). It then
- * sits with them in Cash control like any cash job, for the balance amount
- * (033 confirm_balance_cash). Unpaid balances never block the report (v449).
- */
-export async function collectBalanceCash(bookingId: string): Promise<BookingActionResult> {
-  const session = await getSessionUser()
-  if (!session) return { ok: false, error: 'Sign in again.' }
-  if (IS_DEMO) {
-    const { demoBookingsState, demoUpdateBooking } = await import('@/lib/bookings-demo')
-    const b = demoBookingsState().bookings.find((x) => x.id === bookingId)
-    if (!b || b.payment_method !== 'deposit' || !b.paid_at) return { ok: false, error: 'This isn’t a deposit booking.' }
-    if (b.balance_paid_at) return { ok: false, error: 'The balance is already paid.' }
-    const now = new Date().toISOString()
-    demoUpdateBooking(bookingId, {
-      balance_paid_at: now,
-      balance_method: 'cash',
-      cash_collected_at: now,
-      cash_collected_by: b.assigned_inspector ?? session.id,
-      cash_collected_amount: b.total_price - (b.deposit_aed ?? 0),
-    })
-  } else {
-    const supabase = await createClient()
-    const { error } = await supabase.rpc('confirm_balance_cash', { p_id: bookingId })
-    if (error) {
-      // A retry after a lost reply (flaky mobile data): the balance is already
-      // recorded as collected in cash — the tap succeeded the first time.
-      if (error.message.includes('ALREADY_PAID')) {
-        const now = await loadBooking(bookingId)
-        if (now?.balance_method === 'cash' && now.cash_collected_at) {
-          revalidateBooking(bookingId)
-          revalidatePath('/cash')
-          return { ok: true }
-        }
-      }
-      const known: [string, string][] = [
-        ['ALREADY_PAID', 'The balance is already paid.'],
-        ['NOT_YET', 'The balance can only be collected on the inspection day.'],
-        ['FORBIDDEN', 'Only the assigned inspector can collect this balance.'],
-        ['NOT_A_DEPOSIT', 'This isn’t a deposit booking.'],
-      ]
-      const hit = known.find(([k]) => error.message.includes(k))
-      if (hit) return { ok: false, error: hit[1] }
-      if (/confirm_balance_cash|schema cache/i.test(error.message)) return { ok: false, error: 'Apply migration 033 (payments) first.' }
-      return { ok: false, error: error.message }
-    }
-  }
-  revalidateBooking(bookingId)
-  revalidatePath('/my-jobs')
-  revalidatePath('/cash')
-  return { ok: true }
-}
-
 /** Staff record the seller / showroom number and the exact pin (cash, bank and invoice bookings, or a customer who never filled them in). */
 export async function saveBookingDetails(id: string, sellerPhone: string, locationUrl: string): Promise<BookingActionResult> {
   const session = await requireAdminSession()
@@ -1069,6 +1018,7 @@ function reportFieldsFromBooking(b: Booking) {
 }
 
 const CASH_RPC_ERRORS: [string, string][] = [
+  ['NOT_A_DEPOSIT', 'This isn’t a deposit booking.'],
   ['NOT_YET', 'Cash can only be confirmed on the inspection day.'],
   ['FORBIDDEN', 'Only the assigned inspector can confirm this cash.'],
   ['CANCELLED', 'This booking was cancelled.'],
@@ -1077,20 +1027,65 @@ const CASH_RPC_ERRORS: [string, string][] = [
 
 const REPORT_ALREADY_DONE = 'This job’s report is already completed. To redo it, an admin first moves the booking back to In Progress.'
 
+/**
+ * Records the cash a job had to collect: its price, or the balance after a
+ * deposit. It then sits with the inspector in My cash. Recorded already (a retry
+ * after a lost reply, or the customer paid the balance by link) is fine: there
+ * is nothing left to collect. Returns what went wrong, or null.
+ */
+async function recordJobCash(supabase: Awaited<ReturnType<typeof createClient>>, b: Booking): Promise<string | null> {
+  const { error } = isCashDue(b)
+    ? await supabase.rpc('confirm_cash_collected', { p_booking_id: b.id })
+    : balanceDue(b) > 0
+      ? await supabase.rpc('confirm_balance_cash', { p_id: b.id })
+      : { error: null }
+  revalidatePath('/cash')
+  if (!error || /ALREADY_(COLLECTED|PAID)/.test(error.message)) return null
+  const hit = CASH_RPC_ERRORS.find(([k]) => error.message.includes(k))
+  if (!hit) console.error('[recordJobCash]', error.message)
+  return hit ? hit[1] : 'Could not record the cash. Try again.'
+}
+
+function demoRecordJobCash(b: Booking) {
+  const now = new Date().toISOString()
+  const amount = cashToCollect(b)
+  if (b.payment_method === 'deposit') Object.assign(b, { balance_paid_at: now, balance_method: 'cash' })
+  Object.assign(b, { cash_collected_at: now, cash_collected_by: b.assigned_inspector, cash_collected_amount: amount })
+}
+
+/** Cash for a job whose report is already finished (My Jobs): collected late, or started before the cash had to come first. */
+export async function collectJobCash(bookingId: string): Promise<BookingActionResult> {
+  const session = await getSessionUser()
+  if (!session) return { ok: false, error: 'Sign in again.' }
+  if (IS_DEMO) {
+    const { demoBookingsState } = await import('@/lib/bookings-demo')
+    const b = demoBookingsState().bookings.find((x) => x.id === bookingId)
+    if (!b) return { ok: false, error: 'Booking not found.' }
+    if (cashToCollect(b)) demoRecordJobCash(b)
+  } else {
+    const b = await loadBooking(bookingId)
+    if (!b || b.assigned_inspector !== session.id) return { ok: false, error: 'Only the assigned inspector can confirm this cash.' }
+    const error = await recordJobCash(await createClient(), b)
+    if (error) return { ok: false, error }
+  }
+  revalidateBooking(bookingId)
+  revalidatePath('/my-jobs')
+  return { ok: true }
+}
+
 /** Preview mode: the same flow against the in-memory stores. */
 async function demoStartReport(bookingId: string, cashCollected: boolean, asAdmin: boolean): Promise<BookingActionResult> {
   const [{ demoBookingsState }, { demoCreateReport, demoSaveReport }] = await Promise.all([import('@/lib/bookings-demo'), import('@/lib/demo')])
   const b = demoBookingsState().bookings.find((x) => x.id === bookingId)
   if (!b) return { ok: false, error: 'Booking not found.' }
+  if (cashToCollect(b) && !asAdmin && b.booking_status !== 'report_sent') {
+    if (!cashCollected) return { ok: false, code: 'CASH_GATE', error: 'Confirm the cash first.' }
+    demoRecordJobCash(b)
+  }
   if (!b.report_id) {
     if (b.booking_status === 'cancelled') return { ok: false, error: 'This booking was cancelled.' }
     // Completed already: a second report would duplicate the job's (v343).
     if (b.booking_status === 'report_sent') return { ok: false, error: REPORT_ALREADY_DONE }
-    if (isCashDue(b) && !asAdmin) {
-      if (!cashCollected) return { ok: false, code: 'CASH_GATE', error: 'Confirm the cash first.' }
-      b.cash_collected_at = new Date().toISOString()
-      b.cash_collected_by = b.assigned_inspector
-    }
     const r = demoCreateReport(b.package_id, isB2B(b.customer_source) ? b.customer_source : 'crescent')
     demoSaveReport(r.id, { ...reportFieldsFromBooking(b), inspector_id: b.assigned_inspector })
     b.report_id = r.id
@@ -1108,8 +1103,9 @@ async function demoStartReport(bookingId: string, cashCollected: boolean, asAdmi
  * to 'inspection_in_progress' ("In Progress"). Mirrors createReport in reports/actions.ts.
  *
  * Admins can do this for any booking. The assigned inspector can for their own
- * job ("Start report" on My Jobs), behind the client's cash gate: a cash job
- * can't be started until they confirm the money is in hand (`cashCollected`).
+ * job ("Start report" on My Jobs), behind the client's cash gate: a job with
+ * cash to collect (its price, or the balance after a deposit) can't be started
+ * or continued until they confirm the money is in hand (`cashCollected`).
  * Inspectors can't UPDATE bookings (RLS), so their link write uses the service
  * client, only after the assignment is checked here.
  */
@@ -1136,8 +1132,18 @@ export async function createReportFromBooking(bookingId: string, opts: { cashCol
   const cashGated = !isAdmin || b.assigned_inspector === session.id
 
   let reportId = b.report_id
+  // Checked after the reasons a report can't start at all: money is only recorded for one that can.
+  const cashFirst = async (): Promise<BookingActionResult | null> => {
+    if (!cashGated || !cashToCollect(b)) return null
+    if (!opts.cashCollected) return { ok: false, code: 'CASH_GATE', error: 'Confirm the cash first.' }
+    const cashError = await recordJobCash(supabase, b)
+    return cashError ? { ok: false, error: cashError } : null
+  }
 
-  if (!reportId) {
+  if (reportId) {
+    const stop = await cashFirst()
+    if (stop) return stop
+  } else {
     if (b.booking_status === 'cancelled') return { ok: false, error: 'This booking was cancelled.' }
     // Completed already: a second report would duplicate the job's (v343). A retry of a
     // start that already linked its report never gets here (report_id is set).
@@ -1146,16 +1152,9 @@ export async function createReportFromBooking(bookingId: string, opts: { cashCol
     // "don't travel" — nothing to inspect until the payment is confirmed.
     if (cashGated && b.booking_status === 'pending_payment') return { ok: false, error: 'This booking isn’t paid yet — wait until the payment is confirmed.' }
     if (!isAdmin && !isServiceConfigured()) return { ok: false, error: 'Ask an admin to start this report.' }
+    const stop = await cashFirst()
+    if (stop) return stop
 
-    if (cashGated && isCashDue(b)) {
-      if (!opts.cashCollected) return { ok: false, code: 'CASH_GATE', error: 'Confirm the cash first.' }
-      const { error: cashErr } = await supabase.rpc('confirm_cash_collected', { p_booking_id: bookingId })
-      if (cashErr && !cashErr.message.includes('ALREADY_COLLECTED')) {
-        const hit = CASH_RPC_ERRORS.find(([k]) => cashErr.message.includes(k))
-        return { ok: false, error: hit ? hit[1] : 'Could not record the cash. Try again.' }
-      }
-      revalidatePath('/cash')
-    }
     // Inspectors write the booking link (and any rollback) as the service role.
     const linker = isAdmin ? supabase : createServiceClient()
 

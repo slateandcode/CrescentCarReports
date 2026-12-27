@@ -56,9 +56,11 @@ export function MobileBottomNav({ access, bookings = true }: { access: Access; b
   const pathname = usePathname()
   // Admin action counts (lib/nav-counts.ts).
   const counts = useNavCounts()
-  // Hide on the report editor/preview — those have their own sticky action bars.
-  if (/\/reports\/[^/]+\/(edit|preview)/.test(pathname)) return null
+  // Hidden on a report's preview, which has its own bar. The editor's buttons sit above this menu (ReportEditorBars).
+  if (/\/reports\/[^/]+\/preview/.test(pathname)) return null
 
+  // People who inspect write their reports from My Jobs.
+  const from = access !== 'ceo' && /\/edit$/.test(pathname) ? '/my-jobs' : pathname
   const items = ITEMS[access].filter((i) => bookings || i.href !== '/bookings')
   const tight = items.length > 5
 
@@ -76,7 +78,7 @@ export function MobileBottomNav({ access, bookings = true }: { access: Access; b
             href={href}
             label={label}
             icon={icon}
-            active={[href, ...(match ?? [])].some((h) => isActive(pathname, h))}
+            active={[href, ...(match ?? [])].some((h) => isActive(from, h))}
             count={href === '/bookings' ? counts.bookings : 0}
             countLabel={bookingsBadgeLabel(counts.bookings)}
             due={href === '/marketing/inquiries' && counts.marketing > 0}
