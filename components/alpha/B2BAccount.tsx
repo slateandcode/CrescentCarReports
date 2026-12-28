@@ -172,7 +172,8 @@ function PriceLists({
         changed.map((c) => ({ location: c.location, type: c.type, price: c.value! })),
       ).catch(() => OFFLINE)
       if (!r.ok) return setError(r.error ?? 'That didn’t save.')
-      say('Prices saved')
+      // In a transition, so it shows with the saved prices, not while the page still counts them as unsaved.
+      start(() => say('Prices saved'))
     })
   }
 
