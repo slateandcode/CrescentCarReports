@@ -106,8 +106,11 @@ const between = (a: string, b: string) => Math.round((noon(b) - noon(a)) / 86_40
 /** "16 Dec" */
 export const plainDay = (day: string) => new Date(noon(day)).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
 const whole = new Intl.NumberFormat('en-AE', { maximumFractionDigits: 0 })
-/** "AED 1,200" / "− AED 300" */
-export const money = (v: number) => (Math.round(v) < 0 ? '− AED ' : 'AED ') + whole.format(Math.abs(Math.round(v)))
+/** "AED 1,200" / "− AED 300". Halves round away from zero, as the charts do: −617.50 is −618 on the bar and here. */
+export const money = (v: number) => {
+  const n = Math.round(Math.abs(v))
+  return (v < 0 && n > 0 ? '− AED ' : 'AED ') + whole.format(n)
+}
 
 /** A client's unpaid invoices whose 14 days are up. */
 export const owedNow = (invoices: OwedInvoice[], account: string, today: string) => invoices.filter((i) => i.account === account && !i.paidOn && i.due <= today)

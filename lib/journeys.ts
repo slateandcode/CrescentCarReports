@@ -25,7 +25,7 @@ import { MAX_REASON, STOP_TYPES, compareReadings, sendProblem, type Journey, typ
  */
 
 /** First day with a journey. Earlier days keep the km they already had. */
-export const JOURNEY_FROM = '2026-12-24'
+export const JOURNEY_FROM = '2026-12-30'
 const DEFAULT_LIMIT_PCT = 10
 const MAX_STOPS = 20
 

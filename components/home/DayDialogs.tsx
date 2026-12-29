@@ -33,7 +33,7 @@ const SHARED: { key: keyof SharedCosts; label: string }[] = [
   { key: 'salaries', label: 'Salaries' },
   { key: 'running', label: 'Running costs' },
 ]
-const tone = (v: number) => (Math.round(v) < 0 ? 'text-fail' : 'text-chart-positive')
+const tone = (v: number) => (v <= -0.5 ? 'text-fail' : 'text-chart-positive')
 const directOf = (c: JobCosts) => LINES.reduce((a, l) => a + c[l.key], 0)
 const sharedOf = (c: SharedCosts) => SHARED.reduce((a, l) => a + c[l.key], 0)
 const EMPTY = 'rounded-xl border border-dashed border-border py-6 text-center text-[13px] text-text-secondary'

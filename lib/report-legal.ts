@@ -11,7 +11,7 @@ import { brandConfig } from './report-brand'
  * to crescentcarcheck.com/terms, so that page must be live first; set this to the
  * moment the new wording goes live.
  */
-export const LEGAL_TEXT_FROM = '2026-12-24T00:00:00+04:00'
+export const LEGAL_TEXT_FROM = '2026-12-30T00:00:00+04:00'
 
 type LegalReport = Pick<InspectionReport, 'created_at' | 'hide_branding' | 'report_brand'>
 
