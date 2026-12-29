@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, us
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Check, CircleAlert, Copy, Loader2, Plus, Star, X } from 'lucide-react'
-import { cn, normalizePhoneForWa } from '@/lib/utils'
+import { WHOLE_AED_HINT, amountChars, cn, fullUaePhone, normalizePhoneForWa, wholeAed } from '@/lib/utils'
 import { BTN_PRIMARY, BTN_SECONDARY } from '@/components/business/PageHeader'
 import { checkAvailability, createManualBooking } from '@/app/(app)/bookings/actions'
 import type { AvailabilityView } from '@/lib/bookings-data'
@@ -163,13 +163,6 @@ const nextDay = (date: string) => {
   return d.toISOString().slice(0, 10)
 }
 
-function fullPhone(raw: string): string {
-  const t = raw.trim()
-  if (!t) return ''
-  if (t.startsWith('+') || t.startsWith('00')) return t
-  return `+971 ${t.replace(/^0+/, '')}`
-}
-
 /** `key`: the time / job / place the answer is for — an answer for anything else isn't shown. */
 type Check = { state: 'idle' | 'checking' } | { state: 'error'; error: string; key: string } | { state: 'done'; result: AvailabilityView; key: string }
 type Done = {
@@ -225,7 +218,8 @@ function FinishBookingDialog({ prefill, today, onClose, onCreated }: { prefill: 
   const [pending, start] = useTransition()
   const reqRef = useRef(0)
 
-  const total = amount.trim() === '' ? suggested : Math.round(Number(amount))
+  const total = amount.trim() === '' ? suggested : wholeAed(amount)
+  const depositAed = wholeAed(deposit)
   // Closing mid-save would leave a hold made with nobody looking — wait for the answer.
   const busy = pending && !done
 
@@ -307,7 +301,7 @@ function FinishBookingDialog({ prefill, today, onClose, onCreated }: { prefill: 
     e.preventDefault()
     if (pending) return
     setError(null)
-    const ph = fullPhone(phone)
+    const ph = fullUaePhone(phone)
     if (normalizePhoneForWa(ph).length < 8) return setError('Enter the customer’s WhatsApp / phone number.')
     if (!name.trim()) return setError('Enter the customer’s name.')
     const v = parseVehicle(vehicle)
@@ -316,10 +310,11 @@ function FinishBookingDialog({ prefill, today, onClose, onCreated }: { prefill: 
     if (!slot) return setError('Pick the requested time.')
     if (!address.trim()) return setError('Enter the inspection location.')
     if (mapsLink.trim() && !mapsLinkIn(mapsLink)) return setError('That isn’t a Google Maps link. In Google Maps tap Share, then Copy link — or leave it empty.')
-    const sellerPh = fullPhone(seller)
+    const sellerPh = fullUaePhone(seller)
     if (sellerPh && normalizePhoneForWa(sellerPh).length < 8) return setError('Check the seller’s number — it looks too short. You can also leave it empty.')
-    if (!Number.isFinite(total) || total < 0) return setError('Enter a valid final amount.')
-    const dep = Math.round(Number(deposit))
+    if (!Number.isFinite(total)) return setError(`Check the final amount. ${WHOLE_AED_HINT}`)
+    const dep = depositAed
+    if (method === 'deposit' && deposit.trim() !== '' && !Number.isFinite(dep)) return setError(`Check the deposit. ${WHOLE_AED_HINT}`)
     if (method === 'deposit' && (!Number.isFinite(dep) || dep <= 0 || dep >= total)) return setError(`The deposit must be more than AED 0 and less than ${aedText(total)}.`)
     // Stripe takes no card payment under AED 2: a smaller link fails at "Pay" (Ronit's 1 AED test, 2026-11-28).
     if (method === 'online' && total > 0 && total < CARD_MIN_AED) return setError(`Card payment links start from AED ${CARD_MIN_AED} (Stripe’s minimum). Use bank transfer or cash for less.`)
@@ -449,10 +444,10 @@ function FinishBookingDialog({ prefill, today, onClose, onCreated }: { prefill: 
                       ))}
                     </select>
                   </Field>
-                  <Field label="Final amount *" hint={`Editable for discounts or custom pricing${isLongDistance(emirate) ? ` · incl. AED ${TRAVEL_FEE_AED} travel` : ''}`}>
+                  <Field label="Final amount *" hint={Number.isFinite(total) ? `Editable for discounts or custom pricing${isLongDistance(emirate) ? ` · incl. AED ${TRAVEL_FEE_AED} travel` : ''}` : WHOLE_AED_HINT}>
                     <div className="flex items-center rounded-input border border-border bg-card focus-within:ring-2 focus-within:ring-chart-1/30">
                       <span className="pl-3 text-[13px] font-medium text-text-secondary">AED</span>
-                      <input value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d]/g, ''))} inputMode="numeric" placeholder={String(suggested)} className={cn(INPUT, 'border-0 focus:ring-0')} />
+                      <input value={amount} onChange={(e) => setAmount(amountChars(e.target.value))} inputMode="numeric" placeholder={String(suggested)} className={cn(INPUT, 'border-0 focus:ring-0')} />
                     </div>
                   </Field>
                 </div>
@@ -521,11 +516,11 @@ function FinishBookingDialog({ prefill, today, onClose, onCreated }: { prefill: 
                     {customDeposit && (
                       <span className="flex h-9 w-[120px] items-center gap-1.5 rounded-input border border-border bg-card px-2.5 focus-within:border-chart-1">
                         <span className="text-[12px] font-semibold text-text-secondary">AED</span>
-                        <input value={deposit} onChange={(e) => setDeposit(e.target.value.replace(/[^\d]/g, ''))} inputMode="numeric" aria-label="Deposit amount" className="w-full min-w-0 self-stretch bg-transparent text-[13px] font-semibold outline-none" />
+                        <input value={deposit} onChange={(e) => setDeposit(amountChars(e.target.value))} inputMode="numeric" aria-label="Deposit amount" className="w-full min-w-0 self-stretch bg-transparent text-[13px] font-semibold outline-none" />
                       </span>
                     )}
                     <p className="text-[12.5px] text-text-secondary">
-                      Balance {aedText(Number.isFinite(total) && Number(deposit) > 0 ? Math.max(0, total - Number(deposit)) : null)} after the inspection — same link, or cash to the inspector.
+                      Balance {aedText(Number.isFinite(total) && depositAed > 0 ? Math.max(0, total - depositAed) : null)} after the inspection — same link, or cash to the inspector.
                     </p>
                   </div>
                 )}
@@ -679,7 +674,7 @@ function FinishBookingDialog({ prefill, today, onClose, onCreated }: { prefill: 
                   {method === 'online'
                     ? `Create & copy payment link · ${aedText(Number.isFinite(total) ? total : null)}`
                     : method === 'deposit'
-                      ? `Create & copy deposit link · ${aedText(Number(deposit) || null)}`
+                      ? `Create & copy deposit link · ${aedText(depositAed || null)}`
                       : method === 'bank_transfer'
                         ? 'Create · pending transfer'
                         : 'Create & assign'}

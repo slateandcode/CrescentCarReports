@@ -6,7 +6,7 @@ import { REPORT_OPTIONS } from '@/lib/report-templates'
 import { createReport } from '@/app/(app)/reports/actions'
 import { WALK_IN_PAYMENTS, type WalkInPayment } from '@/lib/walk-in-types'
 import { Spinner } from '@/components/ui/Spinner'
-import { cn } from '@/lib/utils'
+import { WHOLE_AED_HINT, amountChars, cn, wholeAed } from '@/lib/utils'
 import { isB2B } from '@/lib/b2b-accounts'
 
 type Option = (typeof REPORT_OPTIONS)[number]
@@ -47,7 +47,7 @@ export function PackageSelector() {
     setPending(option.key)
     setError(null)
     const b2b = isB2B(option.brand)
-    const amount = price.trim() === '' ? option.price : Number(price)
+    const amount = price.trim() === '' ? option.price : wholeAed(price)
     try {
       const r = await createReport(
         option.packageType,
@@ -138,19 +138,20 @@ export function PackageSelector() {
                         <span className="text-[12px] text-text-secondary">AED</span>
                         <input
                           value={price}
-                          onChange={(e) => setPrice(e.target.value.replace(/[^\d]/g, ''))}
+                          onChange={(e) => setPrice(amountChars(e.target.value))}
                           inputMode="numeric"
                           aria-label="Price charged (AED)"
                           className="w-full bg-transparent text-[15px] font-semibold text-text-primary focus:outline-none"
                         />
                       </span>
+                      {price.trim() !== '' && !Number.isFinite(wholeAed(price)) && <span className="mt-1 block text-[11.5px] text-text-secondary">{WHOLE_AED_HINT}</span>}
                     </label>
                   )}
                   <div className="mt-auto flex gap-2 pt-4">
                     <button type="button" onClick={() => setOpen(null)} disabled={pending !== null} className="btn-secondary flex-1">
                       Back
                     </button>
-                    <button type="button" onClick={() => start(pkg)} disabled={pending !== null || (payment !== 'none' && !(Number(price) > 0))} className="btn-primary flex-1">
+                    <button type="button" onClick={() => start(pkg)} disabled={pending !== null || (payment !== 'none' && !(wholeAed(price) > 0))} className="btn-primary flex-1">
                       {pending === pkg.key ? <Spinner /> : 'Start report'}
                     </button>
                   </div>

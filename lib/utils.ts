@@ -58,6 +58,30 @@ export function normalizePhoneForWa(phone?: string | null): string {
   return digits
 }
 
+/**
+ * A price typed by hand, in whole dirhams (bookings and payment links have no
+ * fils). "1,899" and "350.00" are fine; "349.50" is NaN, so the form asks again
+ * instead of dropping the dot and charging AED 34,950.
+ */
+export function wholeAed(typed: string): number {
+  const t = typed.trim()
+  return /^(\d+|\d{1,3}(,\d{3})+)(\.0*)?$/.test(t) ? Number(t.replace(/,/g, '')) : NaN
+}
+/** What an amount box lets you type. */
+export const amountChars = (v: string) => v.replace(/[^\d.,]/g, '')
+export const WHOLE_AED_HINT = 'Use whole dirhams, without fils: 350, not 349.50.'
+
+/** A number typed after the "+971" label: "50…", "050…", "971 50…" and "+971 050…" are all the same phone. */
+export function fullUaePhone(raw: string): string {
+  const t = raw.trim()
+  if (!t) return ''
+  const d = t.replace(/\D/g, '').replace(/^00/, '')
+  const uae = d.match(/^9710*(\d{8,9})$/)
+  if (uae) return `+971 ${uae[1]}`
+  if (t.startsWith('+') || t.startsWith('00')) return t
+  return `+971 ${t.replace(/^0+/, '')}`
+}
+
 /** Unguessable id for public report links (URL-safe, ~22 chars). */
 export function generatePublicId(): string {
   const bytes = new Uint8Array(16)
