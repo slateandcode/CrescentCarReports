@@ -32,12 +32,12 @@ const X = 'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[18
 
 /** Every list of the person's, then their own reminders. `title`: "Routines & reminders" on Home, "My tasks" on To do. */
 export function RoutineLists({ title }: { title: string }) {
-  const { routines, data, today } = useRoutines()
+  const { routines } = useRoutines()
   return (
     <section>
       <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-text-secondary">{title}</h2>
       <div className="space-y-4">
-        {sortRoutines(data.role, routines, today).map((r) => (
+        {sortRoutines(routines).map((r) => (
           <RoutineCard key={r.id} r={r} />
         ))}
         <Reminders />

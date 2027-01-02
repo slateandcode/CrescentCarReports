@@ -266,15 +266,8 @@ export const dateStep = (r: Routine, id: string, day: string, today: string): Ro
 }
 export const dropStep = (r: Routine, id: string, today: string): Routine => settle({ ...r, steps: r.steps.filter((s) => s.id !== id) }, today)
 
-/** Most urgent first on Home; on To do, overdue lists first, then day, week, mid-month, month-end. */
-export function sortRoutines(role: Access, list: Routine[], today: string): Routine[] {
-  const rank = (r: Routine) => ORDER.indexOf(r.kind)
-  return [...list].sort((a, b) =>
-    role === 'ceo'
-      ? (isFinished(a, today) ? a.due : openDue(role, a, today)).localeCompare(isFinished(b, today) ? b.due : openDue(role, b, today)) || rank(a) - rank(b)
-      : Number(!daysOver(role, a, today)) - Number(!daysOver(role, b, today)) || rank(a) - rank(b),
-  )
-}
+/** Always day, week, mid-month, month-end, agency: no list moves with the date or when it is done (client, Jan 2027). */
+export const sortRoutines = (list: Routine[]): Routine[] => [...list].sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind))
 
 /** A repeating reminder's next day; a monthly one keeps its day of the month. */
 export function nextReminder(r: Pick<Reminder, 'due' | 'repeats' | 'monthDay'>, today: string): string | null {

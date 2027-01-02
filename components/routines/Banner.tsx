@@ -11,7 +11,7 @@ const GO = 'shrink-0 rounded-lg bg-chart-1 px-3.5 text-[12.5px] font-semibold te
 export function LateBanner() {
   const { routines, today, data, goTo } = useRoutines()
   const { role } = data
-  const late = sortRoutines(role, routines, today).filter((r) => !isFinished(r, today) && r.steps.length && (role === 'ceo' ? openDue(role, r, today) <= today : daysOver(role, r, today) > 0))
+  const late = sortRoutines(routines).filter((r) => !isFinished(r, today) && r.steps.length && (role === 'ceo' ? openDue(role, r, today) <= today : daysOver(role, r, today) > 0))
   if (!late.length) return null
   return (
     <div className="overflow-hidden rounded-card-lg border border-fail bg-fail-muted">
